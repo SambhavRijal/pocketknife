@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-15
+    runs-on: macos-26
 
     steps:
       - name: Checkout repository
@@ -46,6 +46,7 @@ jobs:
 
       - name: Build universal Release app (ad-hoc signed, no notarization)
         run: |
+          xcodebuild -version
           xcodebuild \
             -project Pocketknife.xcodeproj \
             -scheme Pocketknife \
@@ -92,14 +93,16 @@ jobs:
               strategy :github_latest
             end
 
-            depends_on macos: ">= :sonoma"
+            depends_on macos: :sonoma
 
             app "Pocketknife.app"
 
-            postflight do
-              system_command "/usr/bin/xattr",
-                             args: ["-dr", "com.apple.quarantine", "#{appdir}/Pocketknife.app"],
-                             sudo: false
+            postflight_steps do
+              on_macos do
+                run "/usr/bin/xattr",
+                    args: ["-dr", "com.apple.quarantine", "#{appdir}/Pocketknife.app"],
+                    must_succeed: false
+              end
             end
 
             zap trash: [

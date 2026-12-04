@@ -12,14 +12,16 @@ cask "pocketknife" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Pocketknife.app"
 
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/Pocketknife.app"],
-                   sudo: false
+  postflight_steps do
+    on_macos do
+      run "/usr/bin/xattr",
+          args: ["-dr", "com.apple.quarantine", "#{appdir}/Pocketknife.app"],
+          must_succeed: false
+    end
   end
 
   zap trash: [
