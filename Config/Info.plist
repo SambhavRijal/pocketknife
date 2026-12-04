@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Pocketknife</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Sambhav Rijal</string>
+	<key>PocketknifeGitHubRepo</key>
+	<string>SambhavRijal/pocketknife</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Pocketknife uses the camera only while the QR scanner window is open, to read QR codes such as Wi-Fi join codes. Nothing is recorded or stored.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>macOS requires Location access to read the name of the Wi-Fi network you're connected to. Pocketknife never stores or shares your location.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>macOS requires Location access to read the name of the Wi-Fi network you're connected to. Pocketknife never stores or shares your location.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Pocketknife routes an app's sound through itself only while you change that app's volume, so it can make it quieter, louder or mute it. Nothing is recorded or saved.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Pocketknife asks System Events to switch Dark Mode and Dock auto-hide, and asks Finder to empty the Trash. It only does this when you click those toggles.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Pocketknife shows your recent screenshots and saves recordings, which macOS keeps on the Desktop by default.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Pocketknife shows your recent screenshots if you've set macOS to save them in Documents, and the cleaner can measure what's there.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Pocketknife shows your recent screenshots if you've set macOS to save them in Downloads, and the cleaner lists old downloads for you to review.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pocketknife records your microphone only while a screen recording with "Microphone" switched on is running.</string>
+</dict>
+</plist>

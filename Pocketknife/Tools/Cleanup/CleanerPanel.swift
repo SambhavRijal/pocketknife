@@ -1,0 +1,342 @@
+import AppKit
+import SwiftUI
+
+/// The Cleaner utility: measured categories with checkboxes and expandable top items,
+/// the Trash, a "Clean" button that moves the selection to the Trash, and the weekly reminder.
+struct CleanerPanel: View {
+    private let cleaner = DiskCleaner.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CleanerHeaderCard()
+
+            if let report = cleaner.lastReport {
+                CleanupSummaryCard(
+                    title: report.movedCount > 0
+                        ? "Moved \(CleanupFS.format(report.movedBytes)) to the Trash"
+                        : "Nothing was moved",
+                    detail: report.movedCount > 0
+                        ? "\(report.movedCount) item\(report.movedCount == 1 ? "" : "s"). Empty the Trash below to free the space."
+                        : "See below for why.",
+                    failures: report.failures,
+                    onDismiss: { cleaner.lastReport = nil }
+                )
+            }
+
+            if !cleaner.categories.isEmpty {
+                CleanerCategoriesCard()
+            } else if cleaner.isScanning {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Measuring…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .panelCard()
+            }
+
+            CleanerTrashCard()
+            CleanerReminderCard()
+        }
+        .onAppear { cleaner.scanIfNeeded() }
+    }
+}
+
+// MARK: - Header
+
+private struct CleanerHeaderCard: View {
+    private let cleaner = DiskCleaner.shared
+
+    var body: some View {
+        PKCard {
+            PKCardSection {
+                HStack(spacing: 10) {
+                    CleanupIconTile(symbol: "sparkles", colors: [.teal, .blue])
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Cleaner")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Button {
+                        cleaner.scan()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(cleaner.isScanning || cleaner.isCleaning)
+                    .help("Scan again")
+                }
+
+                if cleaner.isScanning {
+                    PKMeter(fraction: cleaner.scanProgress, color: .teal)
+                }
+            }
+            PKDivider()
+            PKCardSection {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Selected")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        Text(CleanupFS.format(cleaner.selectedBytes))
+                            .font(.system(size: 20, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.teal)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("Found")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        Text(CleanupFS.format(cleaner.totalBytes))
+                            .font(.system(size: 13, weight: .semibold))
+                            .monospacedDigit()
+                    }
+                }
+                PKMeter(fraction: cleaner.totalBytes > 0 ? Double(cleaner.selectedBytes) / Double(cleaner.totalBytes) : 0,
+                        color: .teal)
+
+                if cleaner.isCleaning {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        PKMeter(fraction: cleaner.cleanProgress, color: .blue)
+                    }
+                }
+
+                Button {
+                    cleaner.cleanSelected()
+                } label: {
+                    Label(cleaner.isCleaning ? "Cleaning…" : "Clean \(CleanupFS.format(cleaner.selectedBytes))",
+                          systemImage: "sparkles")
+                }
+                .buttonStyle(ChipButtonStyle(isSelected: true))
+                .disabled(cleaner.selectedCount == 0 || cleaner.isScanning || cleaner.isCleaning)
+                .opacity(cleaner.selectedCount == 0 || cleaner.isScanning ? 0.5 : 1)
+                .help("Moves the selected items to the Trash")
+            }
+        }
+    }
+
+    private var subtitle: String {
+        if cleaner.isScanning { return "Measuring \(cleaner.scanningTitle ?? "")…" }
+        if let date = cleaner.lastScan { return "Scanned " + date.formatted(date: .omitted, time: .shortened) }
+        return "Caches, logs and build files"
+    }
+}
+
+// MARK: - Categories
+
+private struct CleanerCategoriesCard: View {
+    private let cleaner = DiskCleaner.shared
+
+    var body: some View {
+        PKCard {
+            ForEach(Array(cleaner.categories.enumerated()), id: \.element.id) { index, category in
+                if index > 0 { PKDivider() }
+                CleanerCategoryRow(category: category)
+            }
+        }
+    }
+}
+
+private struct CleanerCategoryRow: View {
+    let category: CleanerCategory
+    private let cleaner = DiskCleaner.shared
+    @State private var expanded = false
+
+    private static let shownItems = 8
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                CleanupCheckbox(isOn: category.isFullySelected || category.isPartlySelected,
+                                isEnabled: !category.selectableItems.isEmpty && !cleaner.isCleaning) {
+                    cleaner.toggleCategory(category.kind)
+                }
+                .overlay {
+                    // A dash for "some items selected".
+                    if category.isPartlySelected {
+                        Image(systemName: "minus.square.fill")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Appearance.shared.accentColor)
+                            .allowsHitTesting(false)
+                    }
+                }
+
+                Image(systemName: category.kind.symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(category.kind.color)
+                    .frame(width: 18)
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(category.kind.title)
+                                .font(.system(size: 12))
+                            Text(detail)
+                                .font(.system(size: 10))
+                                .foregroundStyle(category.isUnreadable ? Color.orange : Color.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Text(CleanupFS.format(category.totalBytes))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .monospacedDigit()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .opacity(category.items.isEmpty ? 0 : 1)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(category.items.isEmpty)
+            }
+
+            if expanded && !category.items.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(category.items.prefix(Self.shownItems)) { item in
+                        CleanerItemRow(item: item, kind: category.kind)
+                    }
+                    if category.items.count > Self.shownItems {
+                        let rest = category.items.dropFirst(Self.shownItems)
+                        let restBytes = rest.reduce(Int64(0)) { $0 + $1.size }
+                        Text("+ \(rest.count) smaller item\(rest.count == 1 ? "" : "s") · \(CleanupFS.format(restBytes)) (follow the category checkbox)")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let root = category.kind.roots.first(where: CleanupFS.exists) {
+                        Button("Show in Finder") { cleaner.revealInFinder(root) }
+                            .buttonStyle(.link)
+                            .font(.system(size: 10.5))
+                    }
+                }
+                .padding(.leading, 26)
+            }
+        }
+        .padding(10)
+    }
+
+    private var detail: String {
+        if category.isUnreadable && category.items.isEmpty {
+            return "macOS didn't allow access"
+        }
+        if category.items.isEmpty { return "Nothing to clean" }
+        let locked = category.items.filter { $0.lockedReason != nil }.count
+        if locked > 0 { return "\(locked) in use by running apps · skipped" }
+        return category.kind.note
+    }
+}
+
+private struct CleanerItemRow: View {
+    let item: CleanerItem
+    let kind: CleanerCategoryID
+    private let cleaner = DiskCleaner.shared
+
+    var body: some View {
+        HStack(spacing: 6) {
+            CleanupCheckbox(isOn: item.isSelected, isEnabled: item.lockedReason == nil && !cleaner.isCleaning) {
+                cleaner.toggleItem(item.id, in: kind)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name)
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let reason = item.lockedReason {
+                    Text(reason)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.orange)
+                }
+            }
+            Spacer(minLength: 4)
+            Text(CleanupFS.format(item.size))
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(item.lockedReason == nil ? Color.primary : Color.secondary)
+        }
+        .help(CleanupFS.displayPath(item.url))
+        .contextMenu {
+            Button("Reveal in Finder") { cleaner.revealInFinder(item.url) }
+        }
+    }
+}
+
+// MARK: - Trash
+
+private struct CleanerTrashCard: View {
+    private let cleaner = DiskCleaner.shared
+
+    var body: some View {
+        PKCard {
+            PKCardSection {
+                PKStatRow(
+                    symbol: "trash.fill",
+                    color: .red,
+                    title: "Trash",
+                    subtitle: subtitle,
+                    value: cleaner.trashBytes.map(CleanupFS.format) ?? "—"
+                )
+                Button {
+                    cleaner.emptyTrash()
+                } label: {
+                    Label(cleaner.isEmptyingTrash ? "Emptying…" : "Empty Trash…", systemImage: "trash")
+                }
+                .buttonStyle(ChipButtonStyle(isSelected: false, isDestructive: true))
+                .disabled(cleaner.isEmptyingTrash || cleaner.isCleaning || (cleaner.trashReadable && cleaner.trashCount == 0))
+                .help("Permanently erases everything in the Trash (asks first)")
+            }
+        }
+    }
+
+    private var subtitle: String {
+        if !cleaner.trashReadable { return "Size needs Full Disk Access" }
+        if cleaner.trashBytes == nil { return "Not measured yet" }
+        return cleaner.trashCount == 0 ? "Empty" : "\(cleaner.trashCount) item\(cleaner.trashCount == 1 ? "" : "s") · erased only when emptied"
+    }
+}
+
+// MARK: - Reminder
+
+private struct CleanerReminderCard: View {
+    private let reminder = CleanupReminder.shared
+
+    var body: some View {
+        PKCard {
+            PKCardSection {
+                HStack(spacing: 9) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.purple)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Remind me to clean weekly")
+                            .font(.system(size: 12))
+                        if let due = reminder.nextDue {
+                            Text(reminder.isDue ? "Due now" : "Next: " + due.formatted(date: .abbreviated, time: .omitted))
+                                .font(.system(size: 10))
+                                .foregroundStyle(reminder.isDue ? Color.orange : Color.secondary)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    Toggle("Remind me to clean weekly",
+                           isOn: Binding(get: { reminder.isEnabled }, set: { reminder.isEnabled = $0 }))
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                }
+            }
+        }
+    }
+}

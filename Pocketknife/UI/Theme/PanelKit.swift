@@ -1,0 +1,330 @@
+import AppKit
+import SwiftUI
+
+// Building blocks for the popover's information cards (System, Battery, …):
+// one rounded card split into sections by hairlines, small grey section titles,
+// rows with a coloured icon and a bold value on the right, mini stat tiles,
+// coloured meters and area charts with a dashed scale line.
+
+/// A rounded card holding one or more `PKCardSection`s; put a `PKDivider()` between them.
+struct PKCard<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(PanelChrome.cardFill(scheme)))
+        .overlay(shape.strokeBorder(PanelChrome.border(scheme), lineWidth: 0.7))
+    }
+}
+
+/// Hairline between sections of a `PKCard`.
+struct PKDivider: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Rectangle()
+            .fill(PanelChrome.border(scheme))
+            .frame(height: 0.7)
+            .padding(.horizontal, 10)
+    }
+}
+
+/// One block inside a `PKCard`, with an optional small grey title and trailing accessory.
+struct PKCardSection<Content: View, Accessory: View>: View {
+    var title: String?
+    var accessory: Accessory
+    var content: Content
+
+    init(_ title: String? = nil, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.accessory = accessory()
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                HStack {
+                    Text(title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    accessory
+                }
+            }
+            content
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension PKCardSection where Accessory == EmptyView {
+    init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title, accessory: { EmptyView() }, content: content)
+    }
+}
+
+/// "⚡ System  ···  6.0 W" — coloured icon, title (+ optional subtitle), bold value.
+struct PKStatRow: View {
+    let symbol: String
+    var color: Color = .accentColor
+    let title: String
+    var subtitle: String?
+    let value: String
+    var valueColor: Color = .primary
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 12))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// A plain "Compressed ··· 1.19 GB" line for detail lists.
+struct PKDetailRow: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).fontWeight(.medium).monospacedDigit()
+        }
+        .font(.system(size: 11))
+    }
+}
+
+/// A small boxed reading, e.g. "CPU / 49 °C".
+struct PKMiniStat: View {
+    let symbol: String
+    let title: String
+    let value: String
+    var color: Color = .primary
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 17, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(scheme == .dark ? 0.05 : 0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(PanelChrome.border(scheme), lineWidth: 0.7)
+        )
+    }
+}
+
+/// A rounded progress bar in a given colour.
+struct PKMeter: View {
+    let fraction: Double
+    var color: Color = .accentColor
+    var height: CGFloat = 6
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.10))
+                Capsule()
+                    .fill(color.gradient)
+                    .frame(width: max(height, proxy.size.width * min(max(fraction, 0), 1)))
+                    .opacity(fraction > 0 ? 1 : 0)
+            }
+        }
+        .frame(height: height)
+        .animation(.easeOut(duration: 0.3), value: fraction)
+        .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+    }
+}
+
+/// "CPU ━━━━━──── 20%": title, meter, value on one line.
+struct PKMeterRow: View {
+    let title: String
+    let fraction: Double
+    var color: Color = .accentColor
+    var value: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 12))
+                .frame(width: 58, alignment: .leading)
+            PKMeter(fraction: fraction, color: color)
+            Text(value ?? "\(Int((fraction * 100).rounded()))%")
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
+                .frame(minWidth: 40, alignment: .trailing)
+        }
+    }
+}
+
+/// Coloured capsule label, e.g. "● Normal".
+struct PKBadge: View {
+    let text: String
+    var color: Color = .green
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text)
+        }
+        .font(.system(size: 10, weight: .semibold))
+        .foregroundStyle(color)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.16), in: Capsule())
+    }
+}
+
+/// An area chart of recent samples, newest on the right, with a dashed line at the top
+/// of the scale and its label (e.g. "100%").
+///
+/// `series` can hold one or two lines (download and upload, say); each is drawn in its colour.
+struct PKChart: View {
+    struct Series {
+        var values: [Double]
+        var color: Color
+    }
+
+    let series: [Series]
+    let capacity: Int
+    /// The value at the top of the chart. Nil scales to the largest value shown.
+    var maximum: Double?
+    var scaleLabel: ((Double) -> String)?
+    var height: CGFloat = 34
+
+    init(values: [Double], color: Color, capacity: Int, maximum: Double? = 1, height: CGFloat = 34, scaleLabel: ((Double) -> String)? = { "\(Int(($0 * 100).rounded()))%" }) {
+        self.series = [Series(values: values, color: color)]
+        self.capacity = capacity
+        self.maximum = maximum
+        self.height = height
+        self.scaleLabel = scaleLabel
+    }
+
+    init(series: [Series], capacity: Int, maximum: Double? = nil, height: CGFloat = 34, scaleLabel: ((Double) -> String)? = nil) {
+        self.series = series
+        self.capacity = capacity
+        self.maximum = maximum
+        self.height = height
+        self.scaleLabel = scaleLabel
+    }
+
+    private var top: Double {
+        if let maximum { return maximum }
+        let peak = series.flatMap(\.values).max() ?? 0
+        return Self.niceCeiling(peak)
+    }
+
+    var body: some View {
+        let scaleTop = max(top, .ulpOfOne)
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack(alignment: .topLeading) {
+                // Scale line at the top.
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: 0.5))
+                    path.addLine(to: CGPoint(x: size.width, y: 0.5))
+                }
+                .stroke(Color.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 0.7, dash: [2, 3]))
+
+                ForEach(Array(series.enumerated()), id: \.offset) { _, line in
+                    let points = Self.points(line.values, capacity: capacity, top: scaleTop, in: size)
+                    if let first = points.first, let last = points.last, points.count > 1 {
+                        Path { path in
+                            path.move(to: CGPoint(x: first.x, y: size.height))
+                            points.forEach { path.addLine(to: $0) }
+                            path.addLine(to: CGPoint(x: last.x, y: size.height))
+                            path.closeSubpath()
+                        }
+                        .fill(LinearGradient(colors: [line.color.opacity(0.30), line.color.opacity(0.02)],
+                                             startPoint: .top, endPoint: .bottom))
+                        Path { path in
+                            path.move(to: first)
+                            points.dropFirst().forEach { path.addLine(to: $0) }
+                        }
+                        .stroke(line.color, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+                    }
+                }
+
+                if let scaleLabel {
+                    Text(scaleLabel(scaleTop))
+                        .font(.system(size: 8.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 3)
+                        .background(Color(nsColor: .windowBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 3))
+                        .offset(x: 2, y: -6)
+                }
+            }
+        }
+        .frame(height: height)
+        .padding(.top, scaleLabel == nil ? 0 : 6)
+        .accessibilityHidden(true)
+    }
+
+    private static func points(_ values: [Double], capacity: Int, top: Double, in size: CGSize) -> [CGPoint] {
+        let shown = values.suffix(capacity)
+        let step = size.width / CGFloat(max(capacity - 1, 1))
+        let offset = CGFloat(capacity - shown.count) * step
+        return shown.enumerated().map { index, value in
+            CGPoint(x: offset + CGFloat(index) * step,
+                    y: 1 + (size.height - 2) * (1 - CGFloat(min(max(value / top, 0), 1))))
+        }
+    }
+
+    /// Rounds a peak up to 1, 2 or 5 × a power of ten so the scale label reads nicely.
+    static func niceCeiling(_ value: Double) -> Double {
+        guard value > 0 else { return 1 }
+        let magnitude = pow(10, floor(log10(value)))
+        for step in [1.0, 2.0, 5.0, 10.0] where value <= step * magnitude {
+            return step * magnitude
+        }
+        return 10 * magnitude
+    }
+}
+
+/// Ring buffer helper for chart histories.
+extension Array where Element == Double {
+    mutating func appendCapped(_ value: Double, capacity: Int) {
+        append(value)
+        if count > capacity { removeFirst(count - capacity) }
+    }
+}

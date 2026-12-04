@@ -1,0 +1,625 @@
+import AppKit
+import SwiftUI
+
+// The frame around the tools: a vertical side rail (tabs, then Settings / Quit at its foot)
+// and, beside it, a header with the Nepali date and weather over the selected tab's content.
+
+/// Fills and borders for the panel's small cards (tab bar, footer buttons, header chips).
+enum PanelChrome {
+    static func cardFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.06) : Color.white.opacity(0.55)
+    }
+
+    static func border(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+    }
+
+    static func activeFill(_ scheme: ColorScheme) -> Color {
+        Color.accentColor.opacity(scheme == .dark ? 0.20 : 0.13)
+    }
+}
+
+private struct PanelCard: ViewModifier {
+    var cornerRadius: CGFloat
+    var fill: Color?
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(shape.fill(fill ?? PanelChrome.cardFill(scheme)))
+            .overlay(shape.strokeBorder(PanelChrome.border(scheme), lineWidth: 0.7))
+    }
+}
+
+extension View {
+    func panelCard(cornerRadius: CGFloat = 12, fill: Color? = nil) -> some View {
+        modifier(PanelCard(cornerRadius: cornerRadius, fill: fill))
+    }
+}
+
+// MARK: - Header
+
+/// Nepali date on the left, weather on the right.
+struct MenuPanelHeader: View {
+    private let appearance = Appearance.shared
+    private let weather = WeatherService.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if appearance.showsNepaliDate {
+                NepaliDateLabel()
+            } else {
+                Text("Pocketknife")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+
+            Spacer(minLength: 6)
+
+            if weather.isEnabled {
+                WeatherChip()
+            }
+        }
+        .frame(height: 36)
+    }
+}
+
+/// Today's Bikram Sambat date, e.g. "मंगलबार, १ मंसिर २०८३". Hover for the English and A.D.
+/// dates; click to copy. Refreshes every minute so it rolls over at midnight while open.
+struct NepaliDateLabel: View {
+    private let appearance = Appearance.shared
+    @State private var hovering = false
+    @State private var showingCalendar = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            if let date = NepaliDate(context.date) {
+                let nepali = appearance.nepaliDateScript == .nepali
+                let weekday = nepali ? date.weekdayNameNepali : date.weekdayName
+                let text = nepali ? date.nepaliString : date.englishString
+
+                Button {
+                    showingCalendar.toggle()
+                } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(weekday)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text(text)
+                            .font(.system(size: appearance.nepaliDateSize + 1.5, weight: .semibold))
+                            .monospacedDigit()
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(hovering ? 0.07 : 0))
+                    )
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .overlay(alignment: .topLeading) {
+                    if MenuBarPins.shared.isPinned(.nepaliDate) { PinnedBadge(size: 7).offset(x: -2, y: -2) }
+                }
+                .popover(isPresented: $showingCalendar, arrowEdge: .bottom) {
+                    NepaliCalendarView()
+                }
+                .contextMenu {
+                    Button("Copy Date") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        Toast.shared.show("Copied", message: text, symbol: "calendar")
+                    }
+                    Button(MenuBarPins.shared.isPinned(.nepaliDate) ? "Unpin from Menu Bar" : "Pin to Menu Bar") {
+                        MenuBarPins.shared.toggle(.nepaliDate)
+                    }
+                }
+                .help("\(date.weekdayName), \(date.englishString) B.S.\n\(context.date.formatted(date: .long, time: .omitted))\nClick for the calendar · right-click to copy")
+            }
+        }
+    }
+}
+
+/// "☀️ 24°" — click for details (feels like, high/low, humidity, wind).
+struct WeatherChip: View {
+    private let weather = WeatherService.shared
+    @State private var hovering = false
+    @State private var showingDetails = false
+
+    var body: some View {
+        Button {
+            showingDetails.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                if let conditions = weather.conditions {
+                    Image(systemName: conditions.symbol)
+                        .symbolRenderingMode(.multicolor)
+                        .font(.system(size: 15))
+                    Text(weather.formatted(conditions.temperature))
+                        .font(.system(size: 17, weight: .light))
+                        .monospacedDigit()
+                } else if weather.status == .loading {
+                    ProgressView().controlSize(.mini)
+                    Text("—°").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "icloud.slash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(hovering ? 0.07 : 0))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(helpText)
+        .accessibilityLabel(helpText)
+        .overlay(alignment: .topLeading) {
+            if MenuBarPins.shared.isPinned(.weather) { PinnedBadge(size: 7).offset(x: -3, y: -3) }
+        }
+        .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
+            WeatherDetails()
+        }
+        .contextMenu {
+            Button(MenuBarPins.shared.isPinned(.weather) ? "Unpin from Menu Bar" : "Pin to Menu Bar") {
+                MenuBarPins.shared.toggle(.weather)
+            }
+        }
+        .onAppear { weather.refreshIfStale() }
+    }
+
+    private var helpText: String {
+        guard let conditions = weather.conditions else {
+            if case .failed(let message) = weather.status { return message }
+            return "Loading weather…"
+        }
+        let place = weather.place?.name ?? weather.cityQuery
+        return "\(conditions.description), \(weather.formatted(conditions.temperature)) in \(place)"
+    }
+}
+
+private struct WeatherDetails: View {
+    private let weather = WeatherService.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let conditions = weather.conditions {
+                HStack(spacing: 10) {
+                    Image(systemName: conditions.symbol)
+                        .symbolRenderingMode(.multicolor)
+                        .font(.system(size: 30))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(weather.formatted(conditions.temperature))
+                            .font(.system(size: 26, weight: .semibold))
+                            .monospacedDigit()
+                        Text(conditions.description)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
+                    row("Feels like", weather.formatted(conditions.feelsLike))
+                    row("High / Low", "\(weather.formatted(conditions.high)) / \(weather.formatted(conditions.low))")
+                    row("Humidity", "\(conditions.humidity)%")
+                    row("Wind", "\(Int(conditions.windSpeed.rounded())) \(weather.windUnit)")
+                }
+                .font(.system(size: 11.5))
+
+                Divider()
+
+                HStack {
+                    Label(weather.place?.displayName ?? weather.cityQuery, systemImage: "location")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(conditions.fetchedAt, style: .relative)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                    Button {
+                        weather.refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(weather.status == .loading)
+                    .help("Refresh")
+                }
+            } else {
+                switch weather.status {
+                case .failed(let message):
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                    Button("Try Again") { weather.refresh() }
+                default:
+                    ProgressView("Loading weather…").controlSize(.small)
+                }
+            }
+
+            Text("Change the city in Settings ▸ Appearance.")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .frame(width: 240)
+    }
+
+    @ViewBuilder
+    private func row(_ title: String, _ value: String) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).monospacedDigit()
+        }
+    }
+}
+
+// MARK: - Tabs
+
+/// Every tab in the popover: the tool groups, then the live stats.
+enum MenuTab: String, CaseIterable, Identifiable {
+    case capture, wifi, clean, power, system
+    case utilities, display, audio, toggles
+    case cpu, memory, network, storage, temperature, battery
+
+    var id: String { rawValue }
+
+    var group: ToolGroup? {
+        switch self {
+        case .capture: .capture
+        case .wifi: .wifi
+        case .clean: .clean
+        case .power: .power
+        case .system: .system
+        default: nil
+        }
+    }
+
+    var stat: StatKind? {
+        switch self {
+        case .cpu: .cpu
+        case .memory: .memory
+        case .network: .network
+        case .storage: .storage
+        case .temperature: .temperature
+        case .battery: .battery
+        default: nil
+        }
+    }
+
+    var title: String {
+        if let group { return group.rawValue }
+        switch self {
+        case .utilities: return "Utilities"
+        case .display: return "Display"
+        case .audio: return "Audio"
+        case .toggles: return "Toggles"
+        case .cpu: return "CPU"
+        case .memory: return "Memory"
+        case .network: return "Network"
+        case .storage: return "Storage"
+        case .battery: return "Battery"
+        default: return "Temperature"
+        }
+    }
+
+    var symbol: String {
+        if let group { return group.symbol }
+        switch self {
+        case .utilities: return "wrench.and.screwdriver"
+        case .display: return "sun.max"
+        case .audio: return "speaker.wave.2"
+        case .toggles: return "switch.2"
+        case .cpu: return "cpu"
+        case .memory: return "memorychip"
+        case .network: return "network"
+        case .storage: return "internaldrive"
+        case .battery: return "battery.75percent"
+        default: return "thermometer.medium"
+        }
+    }
+
+    var activeSymbol: String {
+        if let group { return group.activeSymbol }
+        switch self {
+        case .utilities: return "wrench.and.screwdriver.fill"
+        case .display: return "sun.max.fill"
+        case .audio: return "speaker.wave.2.fill"
+        case .cpu: return "cpu.fill"
+        case .memory: return "memorychip.fill"
+        case .storage: return "internaldrive.fill"
+        default: return symbol
+        }
+    }
+
+    @MainActor
+    var hasActiveTool: Bool { group?.hasActiveTool ?? false }
+}
+
+/// The vertical rail down the panel's left edge: tool tabs on top, live stats below a fold
+/// (the chevron hides or shows them), and Settings / Quit pinned at the bottom.
+/// The selected tab gets a soft pill behind its icon and an accent notch on the rail's edge.
+struct MenuSideRail: View {
+    /// The tabs to draw (stat tabs are left out while the stats are folded away).
+    let tabs: [MenuTab]
+    @Binding var selection: MenuTab
+    /// Any stat tab is enabled, so the fold has something to show or hide.
+    let hasStatTabs: Bool
+    let isStatsExpanded: Bool
+    let onToggleStats: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicator
+
+    /// How far the stat tabs are unfolded, 0…1. Stepped by hand (see `animateReveal`) rather than
+    /// with a SwiftUI animation: the MenuBarExtra window jumps straight to its final size and
+    /// skips animated layout, so each frame has to be a real state change to grow the window too.
+    @State private var statsReveal: CGFloat?
+    @State private var revealTask: Task<Void, Never>?
+
+    var body: some View {
+        let toolTabs = tabs.filter { $0.stat == nil }
+        let statTabs = tabs.filter { $0.stat != nil }
+
+        VStack(spacing: 2) {
+            ForEach(toolTabs) { tab in
+                RailTabButton(tab: tab, isActive: selection == tab, namespace: indicator) { choose(tab) }
+            }
+
+            if hasStatTabs {
+                RailStatsFold(isExpanded: isStatsExpanded, action: onToggleStats)
+                    .padding(.vertical, 3)
+                if !statTabs.isEmpty {
+                    // Always in the tree; the reveal animates its real height frame by frame,
+                    // so the menu window grows and shrinks with it instead of jumping.
+                    VStack(spacing: 2) {
+                        ForEach(statTabs) { tab in
+                            RailTabButton(tab: tab, isActive: selection == tab, namespace: indicator) { choose(tab) }
+                        }
+                    }
+                    .modifier(RailReveal(
+                        progress: statsReveal ?? (isStatsExpanded ? 1 : 0),
+                        fullHeight: CGFloat(statTabs.count) * RailTabButton.height + CGFloat(statTabs.count - 1) * 2,
+                        scales: !reduceMotion
+                    ))
+                    .allowsHitTesting(isStatsExpanded)
+                    .accessibilityHidden(!isStatsExpanded)
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            RailIconButton(symbol: "gearshape", help: "Settings (⌘,)") {
+                MenuBarPopover.dismiss()
+                SettingsWindowController.shared.show()
+            }
+            .keyboardShortcut(",")
+
+            RailIconButton(symbol: "power", help: "Quit Pocketknife (⌘Q)") {
+                NSApp.terminate(nil)
+            }
+            .keyboardShortcut("q")
+        }
+        .padding(.vertical, 10)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.primary.opacity(scheme == .dark ? 0.05 : 0.035))
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(PanelChrome.border(scheme))
+                .frame(width: 0.7)
+        }
+        .onChange(of: isStatsExpanded) { _, expanded in
+            animateReveal(to: expanded ? 1 : 0)
+        }
+        .onAppear {
+            if revealTask == nil { setReveal(isStatsExpanded ? 1 : 0) }
+        }
+        .onDisappear {
+            revealTask?.cancel()
+            revealTask = nil
+            setReveal(isStatsExpanded ? 1 : 0)
+        }
+    }
+
+    /// Eases the stat tabs open or shut over ~0.18 s, one real layout pass per step (~120 Hz).
+    private func animateReveal(to target: CGFloat) {
+        revealTask?.cancel()
+        let start = statsReveal ?? (1 - target)
+        guard !reduceMotion, start != target else {
+            setReveal(target)
+            revealTask = nil
+            return
+        }
+        // Shorter when reversing part-way through.
+        let duration = 0.18 * Double(abs(target - start))
+        revealTask = Task { @MainActor in
+            let began = Date()
+            while !Task.isCancelled {
+                let t = min(1, Date().timeIntervalSince(began) / max(duration, 0.01))
+                // Ease in-out (cubic).
+                let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+                setReveal(start + (target - start) * CGFloat(eased))
+                if t >= 1 { break }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            if !Task.isCancelled { revealTask = nil }
+        }
+    }
+
+    /// Sets the reveal with animations off, so no SwiftUI animation fights the manual steps.
+    private func setReveal(_ value: CGFloat) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { statsReveal = value }
+    }
+
+    private func choose(_ tab: MenuTab) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.1) : .snappy(duration: 0.22)) { selection = tab }
+    }
+}
+
+/// Unfolds the stat tabs: lays them out at `fullHeight × progress`, clipped from the top,
+/// fading and settling in. `progress` is stepped by `MenuSideRail.animateReveal`.
+private struct RailReveal: ViewModifier {
+    var progress: CGFloat
+    let fullHeight: CGFloat
+    let scales: Bool
+
+    func body(content: Content) -> some View {
+        let p = min(max(progress, 0), 1)
+        content
+            .frame(height: fullHeight, alignment: .top)
+            .scaleEffect(scales ? 0.9 + 0.1 * p : 1, anchor: .top)
+            .opacity(Double(min(1, p * 1.3)))
+            .frame(height: fullHeight * p, alignment: .top)
+            .clipped()
+    }
+}
+
+private struct RailTabButton: View {
+    static let height: CGFloat = 30
+
+    let tab: MenuTab
+    let isActive: Bool
+    let namespace: Namespace.ID
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        Button(action: action) {
+            Image(systemName: isActive ? tab.activeSymbol : tab.symbol)
+                .font(.system(size: 13.5, weight: isActive ? .semibold : .regular))
+                .frame(width: 32, height: Self.height)
+                .background {
+                    if isActive {
+                        shape.fill(PanelChrome.activeFill(scheme))
+                            .matchedGeometryEffect(id: "pill", in: namespace)
+                    } else if hovering {
+                        shape.fill(Color.primary.opacity(0.07))
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if let pin = MenuBarPin(tab: tab), MenuBarPins.shared.isPinned(pin) {
+                        PinnedBadge(size: 7).padding(2)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if tab.hasActiveTool {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 5, height: 5)
+                            .padding(3)
+                    }
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isActive ? Color.accentColor : (hovering ? Color.primary : Color.secondary))
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .leading) {
+            if isActive {
+                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0,
+                                       bottomTrailingRadius: 2, topTrailingRadius: 2, style: .continuous)
+                    .fill(Color.accentColor)
+                    .frame(width: 3, height: 16)
+                    .matchedGeometryEffect(id: "notch", in: namespace)
+            }
+        }
+        .onHover { hovering = $0 }
+        .help(tab.title)
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+/// A short hairline with a chevron in the middle, between the tool tabs and the stat tabs.
+private struct RailStatsFold: View {
+    let isExpanded: Bool
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Rectangle().fill(PanelChrome.border(scheme)).frame(width: 7, height: 0.7)
+                Image(systemName: reduceMotion && isExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(isExpanded && !reduceMotion ? 180 : 0))
+                Rectangle().fill(PanelChrome.border(scheme)).frame(width: 7, height: 0.7)
+            }
+            .frame(width: 32, height: 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(hovering ? Color.primary : Color.secondary.opacity(0.7))
+        .onHover { hovering = $0 }
+        .help(isExpanded ? "Hide stats" : "Show stats")
+        .accessibilityLabel("Stats tabs")
+        .accessibilityValue(isExpanded ? "Shown" : "Hidden")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Shows or hides CPU, memory, network, storage, temperature and battery")
+    }
+}
+
+/// Settings and Quit at the foot of the rail.
+private struct RailIconButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .medium))
+                .frame(width: 32, height: 28)
+                .background(
+                    Circle()
+                        .fill(Color.primary.opacity(hovering ? 0.09 : 0))
+                        .frame(width: 28, height: 28)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(hovering ? Color.primary : Color.secondary)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+extension ToolGroup {
+    var symbol: String {
+        switch self {
+        case .capture: "camera.viewfinder"
+        case .wifi: "wifi"
+        case .clean: "sparkles"
+        case .power: "bolt"
+        case .system: "macbook"
+        }
+    }
+
+    var activeSymbol: String {
+        switch self {
+        case .power: "bolt.fill"
+        default: symbol
+        }
+    }
+
+    /// A toggle in this group is on (e.g. Keep Awake), so its tab shows a dot.
+    @MainActor
+    var hasActiveTool: Bool {
+        ToolID.tools(in: self).contains { $0.isToggle && AppState.shared.isActive($0) }
+    }
+}

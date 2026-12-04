@@ -1,0 +1,164 @@
+name: Release & Update Homebrew Tap
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without leading v (e.g. 0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+            VERSION="${VERSION#v}"
+            TAG="v${VERSION}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build universal Release app (ad-hoc signed, no notarization)
+        run: |
+          xcodebuild \
+            -project Pocketknife.xcodeproj \
+            -scheme Pocketknife \
+            -configuration Release \
+            -derivedDataPath build-ci \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_IDENTITY="-" \
+            MARKETING_VERSION="${{ steps.meta.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" \
+            build
+
+      - name: Package archive & compute SHA256
+        id: pkg
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          ZIP_NAME="Pocketknife-${VERSION}.zip"
+          ditto -c -k --keepParent "build-ci/Build/Products/Release/Pocketknife.app" "$ZIP_NAME"
+          SHA256="$(shasum -a 256 "$ZIP_NAME" | awk '{print $1}')"
+          echo "zip=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Homebrew Cask
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          SHA256="${{ steps.pkg.outputs.sha256 }}"
+          OWNER="${{ github.repository_owner }}"
+          REPO="${GITHUB_REPOSITORY}"
+          mkdir -p dist
+          cat > dist/pocketknife.rb <<EOF
+          cask "pocketknife" do
+            version "${VERSION}"
+            sha256 "${SHA256}"
+
+            url "https://github.com/${REPO}/releases/download/v#{version}/Pocketknife-#{version}.zip"
+            name "Pocketknife"
+            desc "macOS menu bar utility with capture, Wi-Fi, cleaning, power, and system tools"
+            homepage "https://github.com/${REPO}"
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            depends_on macos: ">= :sonoma"
+
+            app "Pocketknife.app"
+
+            postflight do
+              system_command "/usr/bin/xattr",
+                             args: ["-dr", "com.apple.quarantine", "#{appdir}/Pocketknife.app"],
+                             sudo: false
+            end
+
+            zap trash: [
+              "~/Library/Preferences/com.sambhavrijal.Pocketknife.plist",
+              "~/Library/Application Support/Pocketknife",
+              "~/Library/Caches/com.sambhavrijal.Pocketknife",
+            ]
+          end
+          EOF
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          ZIP="${{ steps.pkg.outputs.zip }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+          else
+            gh release create "$TAG" "$ZIP" \
+              --title "Pocketknife ${VERSION}" \
+              --generate-notes
+          fi
+
+      - name: Update personal Homebrew tap (if HOMEBREW_TAP_TOKEN is configured)
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret is not set; skipping automatic tap push."
+            {
+              echo "### Generated \`Casks/pocketknife.rb\`"
+              echo '```ruby'
+              cat dist/pocketknife.rb
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          TAP_REPO="${{ github.repository_owner }}/homebrew-tap"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap-repo
+          mkdir -p tap-repo/Casks
+          cp dist/pocketknife.rb tap-repo/Casks/pocketknife.rb
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/pocketknife.rb
+          if git diff --cached --quiet; then
+            echo "Cask already up to date."
+          else
+            git commit -m "pocketknife ${{ steps.meta.outputs.version }}"
+            git push
+          fi
+
+      - name: Upload release artifacts to workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketknife-${{ steps.meta.outputs.version }}
+          path: |
+            ${{ steps.pkg.outputs.zip }}
+            dist/pocketknife.rb
