@@ -151,8 +151,15 @@ jobs:
           if git diff --cached --quiet; then
             echo "Cask already up to date."
           else
+            HAS_REMOTE_HEAD=1
+            git rev-parse --verify HEAD >/dev/null 2>&1 || HAS_REMOTE_HEAD=0
             git commit -m "pocketknife ${{ steps.meta.outputs.version }}"
-            git push
+            if [ "$HAS_REMOTE_HEAD" -eq 1 ]; then
+              git push
+            else
+              git branch -M main
+              git push -u origin main
+            fi
           fi
 
       - name: Upload release artifacts to workflow run
