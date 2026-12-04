@@ -205,7 +205,6 @@ final class QuickToggles {
     }
 
     private func emptyTrash() {
-        MenuBarPopover.dismiss()
         let choice = Alerts.show(
             "Empty the Trash?",
             message: "Everything in the Trash will be deleted permanently. This can't be undone.",
@@ -226,7 +225,6 @@ final class QuickToggles {
 
     /// macOS refused the Apple Event: explain where to allow it.
     private func explainAutomation(_ app: String) {
-        MenuBarPopover.dismiss()
         let choice = Alerts.show(
             "Allow Pocketknife to control \(app)",
             message: "This toggle asks \(app) to make the change. Turn on \(app) under Pocketknife in System Settings ▸ Privacy & Security ▸ Automation, then try again.",

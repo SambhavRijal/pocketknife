@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MenuBarController.shared.start()  // first, so the main icon sits right of the pins
         Appearance.shared.applyTheme()
         Hotkeys.registerAll()
         Permissions.shared.refresh()

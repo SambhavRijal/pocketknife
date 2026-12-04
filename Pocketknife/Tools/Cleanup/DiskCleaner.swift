@@ -61,7 +61,7 @@ enum CleanerCategoryID: String, CaseIterable, Identifiable, Sendable {
         case .userCaches: "Apps rebuild these as needed"
         case .userLogs: "Diagnostic logs from apps"
         case .derivedData: "Build products; Xcode rebuilds them"
-        case .xcodeArchives: "Keep if you need old dSYMs"
+        case .xcodeArchives: "Can't be rebuilt · keeps dSYMs for crash reports"
         case .deviceSupport: "Symbols for devices you've plugged in"
         case .homebrew: "Downloaded bottles"
         case .npm: "~/.npm/_cacache"
@@ -78,6 +78,10 @@ enum CleanerCategoryID: String, CaseIterable, Identifiable, Sendable {
         default: true
         }
     }
+
+    /// Everything here is the user's own stuff: nothing is ticked after a scan, but the
+    /// category checkbox still selects all of it when the user asks.
+    var isReviewCategory: Bool { !selectedByDefault }
 
     /// The folders whose children make up this category.
     var roots: [URL] {
@@ -118,6 +122,9 @@ struct CleanerItem: Identifiable, Sendable {
     var isSelected: Bool
     /// Why it can't be cleaned right now (e.g. its app is running). Never selected.
     var lockedReason: String?
+    /// Why the user should think before cleaning it (e.g. it holds data that isn't really a
+    /// cache). Never selected automatically, and the category checkbox skips it.
+    var caution: String? = nil
 
     var id: String { url.path }
     var name: String { url.lastPathComponent }
@@ -133,7 +140,12 @@ struct CleanerCategory: Identifiable, Sendable {
     var totalBytes: Int64 { items.reduce(0) { $0 + $1.size } }
     var selectedBytes: Int64 { items.filter(\.isSelected).reduce(0) { $0 + $1.size } }
     var selectableItems: [CleanerItem] { items.filter { $0.lockedReason == nil } }
-    var isFullySelected: Bool { !selectableItems.isEmpty && selectableItems.allSatisfy(\.isSelected) }
+    /// What the category checkbox selects: everything cleanable except items that need review.
+    var bulkItems: [CleanerItem] {
+        items.filter { $0.lockedReason == nil && ($0.caution == nil || kind.isReviewCategory) }
+    }
+    var cautionCount: Int { items.filter { $0.caution != nil }.count }
+    var isFullySelected: Bool { !bulkItems.isEmpty && bulkItems.allSatisfy(\.isSelected) }
     var isPartlySelected: Bool { items.contains(where: \.isSelected) && !isFullySelected }
 }
 
@@ -185,7 +197,7 @@ final class DiskCleaner {
         scanProgress = 0
         lastReport = nil
 
-        let running = Self.runningBundleIDs()
+        let running = Self.runningApps()
         let kinds = CleanerCategoryID.allCases
         scanTask = Task {
             var results: [CleanerCategory] = []
@@ -193,7 +205,7 @@ final class DiskCleaner {
                 if Task.isCancelled { return }
                 scanningTitle = kind.title
                 let category = await Task.detached(priority: .userInitiated) {
-                    CleanerScanner.scan(kind, runningBundleIDs: running)
+                    CleanerScanner.scan(kind, running: running)
                 }.value
                 // A newer scan replaced this one while we waited: don't overwrite its results.
                 if Task.isCancelled { return }
@@ -220,8 +232,10 @@ final class DiskCleaner {
         trashCount = trash.count
     }
 
-    private static func runningBundleIDs() -> Set<String> {
-        Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier?.lowercased() })
+    private static func runningApps() -> RunningApps {
+        let apps = NSWorkspace.shared.runningApplications
+        return RunningApps(bundleIDs: Set(apps.compactMap { $0.bundleIdentifier?.lowercased() }),
+                           names: Set(apps.compactMap { $0.localizedName?.lowercased() }))
     }
 
     // MARK: Selection
@@ -229,8 +243,16 @@ final class DiskCleaner {
     func toggleCategory(_ kind: CleanerCategoryID) {
         guard let index = categories.firstIndex(where: { $0.kind == kind }) else { return }
         let select = !categories[index].isFullySelected
+        let review = categories[index].kind.isReviewCategory
         for item in categories[index].items.indices where categories[index].items[item].lockedReason == nil {
-            categories[index].items[item].isSelected = select
+            if select {
+                // Items that need review are only ever ticked one by one.
+                if categories[index].items[item].caution == nil || review {
+                    categories[index].items[item].isSelected = true
+                }
+            } else {
+                categories[index].items[item].isSelected = false
+            }
         }
     }
 
@@ -250,9 +272,15 @@ final class DiskCleaner {
 
         let bytes = chosen.reduce(Int64(0)) { $0 + $1.1.size }
         let names = categories.filter { $0.selectedBytes > 0 }.map(\.kind.title).joined(separator: ", ")
+        var message = "\(chosen.count) item\(chosen.count == 1 ? "" : "s") from \(names). Apps recreate caches as they need them. Everything stays in the Trash until you empty it."
+        let risky = chosen.map(\.1).filter { $0.caution != nil }
+        if !risky.isEmpty {
+            message += "\n\nYou also picked items that aren't plain caches:\n"
+                + risky.map { "• \($0.name): \($0.caution ?? "")" }.joined(separator: "\n")
+        }
         let choice = Alerts.show(
             "Move \(CleanupFS.format(bytes)) to the Trash?",
-            message: "\(chosen.count) item\(chosen.count == 1 ? "" : "s") from \(names). Apps recreate caches as they need them. Everything stays in the Trash until you empty it.",
+            message: message,
             buttons: ["Move to Trash", "Cancel"],
             style: .warning,
             symbol: "sparkles"
@@ -266,7 +294,7 @@ final class DiskCleaner {
         isCleaning = true
         cleanProgress = 0
         // Re-check running apps now: something may have launched since the scan.
-        let running = Self.runningBundleIDs()
+        let running = Self.runningApps()
         let cachesPath = CleanupFS.library.appendingPathComponent("Caches").path
 
         var movedBytes: Int64 = 0
@@ -353,9 +381,26 @@ final class DiskCleaner {
     func revealInFinder(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
+
+    /// Opens a folder in Finder (its contents), or reveals a file or package in its folder.
+    func openInFinder(_ url: URL) {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        if values?.isDirectory == true && values?.isPackage != true {
+            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: url.path)
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate(options: [])
+        } else {
+            revealInFinder(url)
+        }
+    }
 }
 
 // MARK: - Scanning (background)
+
+struct RunningApps: Sendable {
+    var bundleIDs: Set<String>
+    /// Display names, lowercased ("arc", "google chrome").
+    var names: Set<String>
+}
 
 enum CleanerScanner {
     struct TrashInfo: Sendable {
@@ -364,7 +409,7 @@ enum CleanerScanner {
         var count: Int
     }
 
-    static func scan(_ kind: CleanerCategoryID, runningBundleIDs running: Set<String>) -> CleanerCategory {
+    static func scan(_ kind: CleanerCategoryID, running: RunningApps) -> CleanerCategory {
         let ownID = Bundle.main.bundleIdentifier?.lowercased()
         let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
         // Categories that live inside ~/Library/Caches are listed on their own.
@@ -388,10 +433,12 @@ enum CleanerScanner {
                 if let ownID, lower == ownID || lower.hasPrefix(ownID + ".") { continue }
 
                 var locked: String?
+                var caution: String?
                 switch kind {
                 case .userCaches:
-                    if separateCaches.contains(lower) { continue }
+                    if separateCaches.contains(lower) || appleCacheNames.contains(lower) { continue }
                     if runningOwner(of: name, running: running) { locked = "App is running" }
+                    caution = cautionReason(forCache: lower, at: child)
                 case .oldDownloads:
                     let values = try? child.resourceValues(forKeys: [.addedToDirectoryDateKey, .contentModificationDateKey])
                     guard let date = values?.addedToDirectoryDate ?? values?.contentModificationDate,
@@ -404,8 +451,9 @@ enum CleanerScanner {
                 let size = CleanupFS.allocatedSize(of: child)
                 if size == 0 && kind != .oldDownloads { continue }
                 items.append(CleanerItem(url: child, size: size,
-                                         isSelected: locked == nil && kind.selectedByDefault,
-                                         lockedReason: locked))
+                                         isSelected: locked == nil && caution == nil && kind.selectedByDefault,
+                                         lockedReason: locked,
+                                         caution: caution))
             }
         }
 
@@ -413,11 +461,59 @@ enum CleanerScanner {
         return CleanerCategory(kind: kind, items: items, isUnreadable: unreadable)
     }
 
-    /// Whether a cache folder named like a bundle ID belongs to an app that's running.
-    static func runningOwner(of folderName: String, running: Set<String>) -> Bool {
+    /// Whether a cache folder belongs to an app that's running. Folders are named either by
+    /// bundle ID ("com.tinyspeck.slackmacgap"), by app name ("Arc") or by vendor ("JetBrains").
+    static func runningOwner(of folderName: String, running: RunningApps) -> Bool {
         let lower = folderName.lowercased()
-        if running.contains(lower) { return true }
-        return running.contains { lower.hasPrefix($0 + ".") }
+        if running.bundleIDs.contains(lower) || running.names.contains(lower) { return true }
+        if running.bundleIDs.contains(where: { lower.hasPrefix($0 + ".") }) { return true }
+        if let prefixes = vendorBundlePrefixes[lower] {
+            return running.bundleIDs.contains { id in prefixes.contains { id.hasPrefix($0) } }
+        }
+        return false
+    }
+
+    /// Cache folders named after a vendor, and the bundle IDs of the apps that write to them.
+    private static let vendorBundlePrefixes: [String: [String]] = [
+        "jetbrains": ["com.jetbrains."],
+        "google": ["com.google.chrome", "com.google.android.studio"],
+        "mozilla": ["org.mozilla."],
+        "firefox": ["org.mozilla."],
+        "bravesoftware": ["com.brave.browser"],
+        "arc": ["company.thebrowser.browser"],
+        "dia": ["company.thebrowser.dia"],
+        "microsoft edge": ["com.microsoft.edgemac"],
+        "vivaldi": ["com.vivaldi."],
+        "opera": ["com.operasoftware."],
+        "spotify": ["com.spotify.client"],
+        "slack": ["com.tinyspeck.slackmacgap"],
+        "discord": ["com.hnc.discord"],
+    ]
+
+    /// Apple folders in ~/Library/Caches that don't use a com.apple. name.
+    private static let appleCacheNames: Set<String> = ["cloudkit", "geoservices", "familycircle", "passkit"]
+
+    /// Folders in ~/Library/Caches that hold more than throwaway cache.
+    static func cautionReason(forCache lowerName: String, at url: URL) -> String? {
+        switch lowerName {
+        case "jetbrains":
+            return "Holds the IDEs' Local History, which can't be recovered; indexes take a while to rebuild"
+        case "google":
+            let hasAndroidStudio = CleanupFS.children(of: url).contains {
+                $0.lastPathComponent.lowercased().hasPrefix("androidstudio")
+            }
+            return hasAndroidStudio ? "Includes Android Studio's Local History and indexes" : nil
+        case "com.spotify.client":
+            return "Holds songs downloaded for offline listening"
+        case "pypoetry":
+            return "Holds Poetry's virtualenvs; projects need poetry install again"
+        case "ms-playwright":
+            return "Playwright's browsers; tests need npx playwright install again"
+        case "cypress":
+            return "The Cypress app; it downloads again on the next install"
+        default:
+            return nil
+        }
     }
 
     /// Size of ~/.Trash. Without Full Disk Access macOS may refuse to list it.

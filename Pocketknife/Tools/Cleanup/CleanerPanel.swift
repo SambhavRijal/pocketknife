@@ -157,7 +157,7 @@ private struct CleanerCategoryRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 CleanupCheckbox(isOn: category.isFullySelected || category.isPartlySelected,
-                                isEnabled: !category.selectableItems.isEmpty && !cleaner.isCleaning) {
+                                isEnabled: !category.bulkItems.isEmpty && !cleaner.isCleaning) {
                     cleaner.toggleCategory(category.kind)
                 }
                 .overlay {
@@ -205,11 +205,17 @@ private struct CleanerCategoryRow: View {
 
             if expanded && !category.items.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(category.items.prefix(Self.shownItems)) { item in
+                    // The biggest items, plus anything locked or needing review, so nothing
+                    // risky hides among the "smaller items".
+                    let shown = category.items.enumerated()
+                        .filter { $0.offset < Self.shownItems || $0.element.caution != nil || $0.element.lockedReason != nil }
+                        .map(\.element)
+                    ForEach(shown) { item in
                         CleanerItemRow(item: item, kind: category.kind)
                     }
-                    if category.items.count > Self.shownItems {
-                        let rest = category.items.dropFirst(Self.shownItems)
+                    if category.items.count > shown.count {
+                        let shownIDs = Set(shown.map(\.id))
+                        let rest = category.items.filter { !shownIDs.contains($0.id) }
                         let restBytes = rest.reduce(Int64(0)) { $0 + $1.size }
                         Text("+ \(rest.count) smaller item\(rest.count == 1 ? "" : "s") · \(CleanupFS.format(restBytes)) (follow the category checkbox)")
                             .font(.system(size: 10))
@@ -234,8 +240,11 @@ private struct CleanerCategoryRow: View {
         }
         if category.items.isEmpty { return "Nothing to clean" }
         let locked = category.items.filter { $0.lockedReason != nil }.count
-        if locked > 0 { return "\(locked) in use by running apps · skipped" }
-        return category.kind.note
+        let review = category.kind.isReviewCategory ? 0 : category.cautionCount
+        var parts: [String] = []
+        if locked > 0 { parts.append("\(locked) in use · skipped") }
+        if review > 0 { parts.append("\(review) to review · not selected") }
+        return parts.isEmpty ? category.kind.note : parts.joined(separator: " · ")
     }
 }
 
@@ -243,32 +252,62 @@ private struct CleanerItemRow: View {
     let item: CleanerItem
     let kind: CleanerCategoryID
     private let cleaner = DiskCleaner.shared
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 6) {
             CleanupCheckbox(isOn: item.isSelected, isEnabled: item.lockedReason == nil && !cleaner.isCleaning) {
                 cleaner.toggleItem(item.id, in: kind)
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.name)
-                    .font(.system(size: 11))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let reason = item.lockedReason {
-                    Text(reason)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.orange)
+            // Clicking the name opens the folder in Finder.
+            Button {
+                cleaner.openInFinder(item.url)
+            } label: {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(item.name)
+                                .font(.system(size: 11))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .underline(hovering)
+                            if hovering {
+                                Image(systemName: "arrow.up.forward.square")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        if let reason = item.lockedReason {
+                            Text(reason)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.orange)
+                        } else if let caution = item.caution {
+                            Label(caution, systemImage: "exclamationmark.triangle.fill")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.yellow)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Text(CleanupFS.format(item.size))
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(item.lockedReason == nil ? Color.primary : Color.secondary)
                 }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
-            Text(CleanupFS.format(item.size))
-                .font(.system(size: 11, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(item.lockedReason == nil ? Color.primary : Color.secondary)
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
         }
-        .help(CleanupFS.displayPath(item.url))
+        .help("Open " + CleanupFS.displayPath(item.url) + " in Finder")
         .contextMenu {
-            Button("Reveal in Finder") { cleaner.revealInFinder(item.url) }
+            Button("Open in Finder") { cleaner.openInFinder(item.url) }
+            Button("Reveal in Enclosing Folder") { cleaner.revealInFinder(item.url) }
+            Button("Copy Path") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(item.url.path, forType: .string)
+            }
         }
     }
 }

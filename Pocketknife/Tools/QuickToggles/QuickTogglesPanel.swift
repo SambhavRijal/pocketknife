@@ -247,7 +247,6 @@ private struct StickyNoteRow: View {
             .help(note.isVisible ? "Hide" : "Show")
 
             Button {
-                MenuBarPopover.dismiss()
                 store.confirmDelete(note.id)
             } label: {
                 Image(systemName: "trash")
