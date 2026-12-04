@@ -113,6 +113,10 @@ final class Permissions: NSObject {
     /// Shows the system prompt where macOS allows one, otherwise opens the right
     /// pane in System Settings so the user can flip the switch.
     func request(_ permission: Permission) async {
+        // macOS quits and reopens the app after these are switched on; bring Settings back afterwards.
+        if permission == .screenRecording || permission == .accessibility {
+            SettingsWindowController.shared.rememberForRelaunch()
+        }
         switch permission {
         case .screenRecording:
             // The first request adds Pocketknife to the list and shows the system prompt.

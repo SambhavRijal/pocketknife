@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SelfUpdater.shared.checkOnLaunchIfDue()
         MenuBarPins.shared.start()
         ScrollReverser.shared.start()
+        SettingsWindowController.shared.restoreAfterRelaunchIfNeeded()
 
         // Extra Quick Panel actions from the newer features.
         QuickPanelRegistry.extraItems += [
@@ -51,6 +52,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         Permissions.shared.refresh()
+    }
+
+    /// Clicking the Dock icon (shown while Settings is open) brings Settings back to the front.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if SettingsWindowController.shared.isVisible || !flag {
+            SettingsWindowController.shared.show()
+        }
+        return true
     }
 
     /// Lets a running screen recording finish saving before the app quits.

@@ -124,17 +124,17 @@ enum SettingsSection: CaseIterable, Identifiable {
 // MARK: - Window content
 
 struct SettingsView: View {
-    @State private var selection: SettingsPane = .overview
+    @Bindable private var router = SettingsRouter.shared
     @State private var query = ""
 
     var body: some View {
         HStack(spacing: 0) {
-            SettingsSidebar(selection: $selection, query: $query)
+            SettingsSidebar(selection: $router.selection, query: $query)
                 .frame(width: 232)
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
                 .frame(width: 1)
-            SettingsPage(pane: selection, selection: $selection)
+            SettingsPage(pane: router.selection, selection: $router.selection)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 820, idealWidth: 900, minHeight: 560, idealHeight: 640)
