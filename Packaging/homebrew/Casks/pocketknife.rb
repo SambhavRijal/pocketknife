@@ -19,7 +19,7 @@ cask "pocketknife" do
   postflight_steps do
     on_macos do
       run "/usr/bin/xattr",
-          args: ["-dr", "com.apple.quarantine", "#{appdir}/Pocketknife.app"],
+          args: ["-dr", "com.apple.quarantine", "{{appdir}}/Pocketknife.app"],
           must_succeed: false
     end
   end
