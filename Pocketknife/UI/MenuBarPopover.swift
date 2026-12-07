@@ -33,6 +33,9 @@ final class MenuBarController: NSObject {
     private var keyMonitor: Any?
     private var resignObserver: NSObjectProtocol?
     private(set) var lastFrame: NSRect?
+    /// When the panel last closed because of a click elsewhere or the app losing focus.
+    /// A click on the icon can trigger that too, just before the icon's own action runs.
+    private var lastAutoClose = Date.distantPast
 
     private static let cornerRadius: CGFloat = 12
     private static let gapBelowMenuBar: CGFloat = 5
@@ -120,7 +123,14 @@ final class MenuBarController: NSObject {
     // MARK: - Showing and closing
 
     @objc private func statusItemClicked(_ sender: Any?) {
-        isShown ? close() : show()
+        if isShown {
+            close()
+        } else if Date().timeIntervalSince(lastAutoClose) < 0.4 {
+            // This same click already closed the panel (outside-click monitor or focus loss);
+            // reopening it here would make the icon look like it can't close the menu.
+        } else {
+            show()
+        }
     }
 
     func toggle() {
@@ -233,7 +243,11 @@ final class MenuBarController: NSObject {
         // Clicks in other apps (or the desktop) close the panel. Clicks in Pocketknife's own
         // windows, alerts included, are local events and never reach this monitor.
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+            Task { @MainActor in
+                // Clicks on our own icon are handled by its action (a toggle).
+                guard let self, !self.mouseIsOverIcon() else { return }
+                self.autoClose()
+            }
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.keyCode == 53, self.panel?.isKeyWindow == true else { return event }
@@ -243,8 +257,20 @@ final class MenuBarController: NSObject {
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+            Task { @MainActor in self?.autoClose() }
         }
+    }
+
+    private func autoClose() {
+        guard isShown else { return }
+        close()
+        lastAutoClose = Date()
+    }
+
+    private func mouseIsOverIcon() -> Bool {
+        guard let button = statusItem?.button, let window = button.window else { return false }
+        let iconRect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        return iconRect.insetBy(dx: -2, dy: -2).contains(NSEvent.mouseLocation)
     }
 
     private func stopMonitoring() {
