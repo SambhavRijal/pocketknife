@@ -16,3 +16,8 @@ xcuserdata/
 .ui-backup-*/
 *.pdf
 .DS_Store
+
+# Signing material never goes in git (it lives in ~/.pocketknife-signing)
+*.p12
+*.key
+signing-password.txt

@@ -61,6 +61,51 @@ jobs:
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" \
             build
 
+      - name: Sign with the stable Pocketknife certificate
+        # A stable signature keeps users' privacy permissions (Screen Recording, Accessibility…)
+        # across updates. Without the secrets the ad-hoc build ships as before.
+        env:
+          SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: |
+          APP="build-ci/Build/Products/Release/Pocketknife.app"
+          if [ -z "$SIGNING_P12" ]; then
+            echo "::warning::MACOS_SIGNING_P12 is not set; shipping an ad-hoc signed build (users re-grant permissions after every update)."
+            exit 0
+          fi
+
+          KEYCHAIN="$RUNNER_TEMP/pocketknife-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KEYCHAIN" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/signing.p12"
+
+          # Trust the self-signed certificate for code signing on this runner only.
+          security find-certificate -c "Pocketknife Release Signing" -p "$KEYCHAIN" > "$RUNNER_TEMP/signing.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k /Library/Keychains/System.keychain "$RUNNER_TEMP/signing.pem" || true
+
+          IDENTITY="$(security find-certificate -c "Pocketknife Release Signing" -Z "$KEYCHAIN" | awk '/SHA-1 hash:/ {print $3; exit}')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::The signing certificate wasn't found in the imported .p12."
+            exit 1
+          fi
+
+          codesign --force --options runtime --timestamp=none \
+            --entitlements Config/Pocketknife.entitlements \
+            --keychain "$KEYCHAIN" --sign "$IDENTITY" "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+          echo "Designated requirement (what macOS remembers permissions by):"
+          codesign -d -r- "$APP" 2>&1 | tail -1
+
+          security delete-keychain "$KEYCHAIN"
+
       - name: Package archive & compute SHA256
         id: pkg
         run: |
