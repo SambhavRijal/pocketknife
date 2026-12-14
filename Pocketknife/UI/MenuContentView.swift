@@ -427,28 +427,6 @@ struct ToolTile: View {
 }
 
 extension ToolID {
-    /// Each tool's colour: its icon is tinted with it, and filled with it while switched on.
-    var tint: Color {
-        switch self {
-        case .grabText: .blue
-        case .pinToScreen: .orange
-        case .screenRuler: .teal
-        case .colorPicker: .pink
-        case .scanQR: .indigo
-        case .cameraMirror: .purple
-        case .wifiPassword: .blue
-        case .joinWiFi: .cyan
-        case .cleanKeyboard: .mint
-        case .cleanScreen: .teal
-        case .keepAwake: .orange
-        case .lidClosedAwake: .indigo
-        case .systemMonitor: .blue
-        case .batteryHealth: .green
-        }
-    }
-}
-
-extension ToolID {
     /// The tile icon: Pocketknife's own cup for Keep Awake (SF Symbols only has a mug or a cup
     /// on a saucer), an SF Symbol for everything else.
     func iconImage(isOn: Bool) -> Image {

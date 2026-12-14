@@ -8,96 +8,92 @@ import SwiftUI
 
 // MARK: - Pages
 
-enum SettingsPane: String, CaseIterable, Identifiable {
-    case overview, general, appearance
-    case tools, radialMenu, quickPanel, windowLayout, scrolling, keyboardSounds
-    case clipboard, scratchpad, cleanURL
-    case permissions, about
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .overview: "Overview"
-        case .general: "General"
-        case .appearance: "Appearance"
-        case .tools: "Tools & Shortcuts"
-        case .radialMenu: "Radial Menu"
-        case .quickPanel: "Quick Panel"
-        case .windowLayout: "Window Layout"
-        case .scrolling: "Scroll Reverser"
-        case .keyboardSounds: "Keyboard Sounds"
-        case .clipboard: "Clipboard"
-        case .scratchpad: "Scratchpad"
-        case .cleanURL: "Clean URL"
-        case .permissions: "Permissions"
-        case .about: "About"
-        }
-    }
-
+/// A page in the Settings window. The app's own pages are listed below; every other page is
+/// contributed by a module (`PocketknifeModule.settingsPanes`) and draws its own `content`.
+struct SettingsPane: Identifiable, Hashable {
+    /// Stable id (e.g. "clipboard").
+    let id: String
+    let title: String
     /// One line under the page title, also matched by the sidebar search.
-    var subtitle: String {
-        switch self {
-        case .overview: "Everything at a glance, one click from anywhere."
-        case .general: "Startup, the cleaning timer and saved Wi-Fi passwords."
-        case .appearance: "Theme, how tools are laid out, Nepali date and weather."
-        case .tools: "Switch tools on or off and give each one a shortcut."
-        case .radialMenu: "A ring of actions that opens around your pointer."
-        case .quickPanel: "The floating panel of quick actions."
-        case .windowLayout: "Snap, split and move windows with shortcuts."
-        case .scrolling: "Scroll direction for each mouse and trackpad, and the swipe between desktops."
-        case .keyboardSounds: "Mechanical switch acoustics with profiles, volume, studio EQ and bass."
-        case .clipboard: "Everything you've copied, kept and searchable."
-        case .scratchpad: "A quick place for notes and snippets."
-        case .cleanURL: "Strip tracking parameters out of copied links."
-        case .permissions: "What Pocketknife can access, and which tools need it."
-        case .about: "Version and a little about Pocketknife."
-        }
-    }
-
+    let subtitle: String
     /// `nil` = the Pocketknife knife from the asset catalog.
-    var symbol: String? {
-        switch self {
-        case .overview: nil
-        case .general: "gearshape.fill"
-        case .appearance: "paintpalette.fill"
-        case .tools: "square.grid.2x2.fill"
-        case .radialMenu: "circle.circle.fill"
-        case .quickPanel: "rectangle.stack.fill"
-        case .windowLayout: "rectangle.split.2x1.fill"
-        case .scrolling: "computermouse.fill"
-        case .keyboardSounds: "keyboard.fill"
-        case .clipboard: "doc.on.clipboard.fill"
-        case .scratchpad: "note.text"
-        case .cleanURL: "link"
-        case .permissions: "hand.raised.fill"
-        case .about: "info.circle.fill"
-        }
+    let symbol: String?
+    let color: Color
+    let section: SettingsSection
+    /// Pages are sorted by this within their section.
+    let order: Double
+    /// The page body; `nil` for the app's own pages, which `SettingsPage` draws itself.
+    let content: (@MainActor () -> AnyView)?
+
+    /// One of the app's own pages.
+    init(id: String, title: String, subtitle: String, symbol: String?, color: Color,
+         section: SettingsSection, order: Double = 0) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.symbol = symbol
+        self.color = color
+        self.section = section
+        self.order = order
+        self.content = nil
     }
 
-    var color: Color {
-        switch self {
-        case .overview: .orange
-        case .general: .gray
-        case .appearance: .indigo
-        case .tools: .orange
-        case .radialMenu: .purple
-        case .quickPanel: .pink
-        case .windowLayout: .blue
-        case .scrolling: .mint
-        case .keyboardSounds: .orange
-        case .clipboard: .teal
-        case .scratchpad: .yellow
-        case .cleanURL: .green
-        case .permissions: .red
-        case .about: .cyan
-        }
+    /// A module's page.
+    init<Content: View>(id: String, title: String, subtitle: String, symbol: String?, color: Color,
+                        section: SettingsSection, order: Double = 1000,
+                        @ViewBuilder content: @escaping @MainActor () -> Content) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.symbol = symbol
+        self.color = color
+        self.section = section
+        self.order = order
+        self.content = { AnyView(content()) }
+    }
+
+    static func == (lhs: SettingsPane, rhs: SettingsPane) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    /// The app's own pages plus every loaded module's pages.
+    @MainActor
+    static var allCases: [SettingsPane] {
+        SettingsSection.allCases.flatMap { $0.panes } + [.about]
     }
 
     func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         return q.isEmpty || title.localizedCaseInsensitiveContains(q) || subtitle.localizedCaseInsensitiveContains(q)
     }
+}
+
+// The app's own pages.
+extension SettingsPane {
+    static let overview = SettingsPane(
+        id: "overview", title: "Overview",
+        subtitle: "Everything at a glance, one click from anywhere.",
+        symbol: nil, color: .orange, section: .app, order: 0)
+    static let general = SettingsPane(
+        id: "general", title: "General",
+        subtitle: "Startup, the cleaning timer and saved Wi-Fi passwords.",
+        symbol: "gearshape.fill", color: .gray, section: .app, order: 1)
+    static let appearance = SettingsPane(
+        id: "appearance", title: "Appearance",
+        subtitle: "Theme, how tools are laid out, Nepali date and weather.",
+        symbol: "paintpalette.fill", color: .indigo, section: .app, order: 2)
+    static let tools = SettingsPane(
+        id: "tools", title: "Tools & Shortcuts",
+        subtitle: "Switch tools on or off and give each one a shortcut.",
+        symbol: "square.grid.2x2.fill", color: .orange, section: .tools, order: 0)
+    static let permissions = SettingsPane(
+        id: "permissions", title: "Permissions",
+        subtitle: "What Pocketknife can access, and which tools need it.",
+        symbol: "hand.raised.fill", color: .red, section: .privacy, order: 0)
+    /// Pinned at the sidebar's foot, so it isn't in any section's list.
+    static let about = SettingsPane(
+        id: "about", title: "About",
+        subtitle: "Version and a little about Pocketknife.",
+        symbol: "info.circle.fill", color: .cyan, section: .privacy, order: 1000)
 }
 
 /// How the sidebar groups the pages. About is pinned at the sidebar's foot instead.
@@ -115,13 +111,17 @@ enum SettingsSection: CaseIterable, Identifiable {
         }
     }
 
+    /// The app's own pages in this section, then the modules' pages, each sorted by `order`.
+    @MainActor
     var panes: [SettingsPane] {
-        switch self {
+        let own: [SettingsPane] = switch self {
         case .app: [.overview, .general, .appearance]
-        case .tools: [.tools, .radialMenu, .quickPanel, .windowLayout, .scrolling, .keyboardSounds]
-        case .utilities: [.clipboard, .scratchpad, .cleanURL]
+        case .tools: [.tools]
+        case .utilities: []
         case .privacy: [.permissions]
         }
+        let fromModules = ModuleRegistry.shared.settingsPanes.filter { $0.section == self }
+        return (own + fromModules).sorted { $0.order < $1.order }
     }
 }
 
@@ -328,21 +328,18 @@ private struct SettingsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(pane: pane)
             Group {
-                switch pane {
-                case .overview: OverviewSettingsView(selection: $selection)
-                case .general: GeneralSettingsView()
-                case .appearance: AppearanceSettingsView()
-                case .tools: ToolsSettingsView()
-                case .radialMenu: RadialMenuSettingsView()
-                case .quickPanel: QuickPanelSettingsView()
-                case .windowLayout: WindowLayoutSettingsView()
-                case .scrolling: ScrollingSettingsView()
-                case .keyboardSounds: KeyboardSoundsSettingsView()
-                case .clipboard: ClipboardSettingsView()
-                case .scratchpad: ScratchpadSettingsView()
-                case .cleanURL: CleanURLSettingsView()
-                case .permissions: PermissionsSettingsView()
-                case .about: AboutSettingsView()
+                if let content = pane.content {
+                    content()
+                } else {
+                    switch pane {
+                    case .overview: OverviewSettingsView(selection: $selection)
+                    case .general: GeneralSettingsView()
+                    case .appearance: AppearanceSettingsView()
+                    case .tools: ToolsSettingsView()
+                    case .permissions: PermissionsSettingsView()
+                    case .about: AboutSettingsView()
+                    default: EmptyView()
+                    }
                 }
             }
             // Pages built as grouped Forms sit straight on the page instead of a grey slab.
@@ -873,7 +870,8 @@ private struct ToolCard: View {
 
 // MARK: - Scroll Reverser
 
-private struct ScrollingSettingsView: View {
+/// Settings ▸ Scroll Reverser (contributed by `ScrollReverserModule`).
+struct ScrollingSettingsView: View {
     var body: some View {
         PageScroll {
             ScrollReverserPanel()

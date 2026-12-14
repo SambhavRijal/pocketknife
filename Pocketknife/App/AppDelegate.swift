@@ -4,56 +4,23 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        MenuBarController.shared.start()  // first, so the main icon sits right of the pins
+        // Modules first: the menu bar, hotkeys and Settings all read what they provide.
+        ModuleRegistry.shared.registerBuiltIns()
+
+        MenuBarController.shared.start()  // first on screen, so the main icon sits right of the pins
         Appearance.shared.applyTheme()
         Hotkeys.registerAll()
         Permissions.shared.refresh()
         LaunchAtLogin.shared.refresh()
-        LidAwake.shared.checkOnLaunch()
 
-        // Features that run in the background or own global shortcuts. Brightness and audio
-        // start on first use instead (their tab, a pin or a radial action), so nothing probes
-        // monitors over DDC or listens to Core Audio until it's needed.
-        RadialMenuController.shared.start()
-        if RadialMenuController.shared.slots.contains(where: { $0.kind == .brightness }) {
-            BrightnessController.shared.start() // so a brightness action works straight away
-        }
-        WindowLayoutManager.shared.start()
-        ClipboardHistory.shared.start()
-        QuickPanel.shared.registerShortcut()
-        Scratchpad.shared.registerShortcut()
-        CleanURLService.shared.registerShortcut()
-        CleanURLService.shared.start()
-        StickyNotes.shared.restore()
-        CleanupReminder.shared.checkOnLaunch()
-        ScreenRecorder.shared.setUp()
-        AppUpdates.shared.checkOnLaunchIfDue()
+        // Each feature's launch work (shortcuts, restoring state, background services) lives in
+        // its module's `start()`. Brightness and audio start on first use instead (their tab, a
+        // pin or a radial action), so nothing probes monitors or Core Audio until it's needed.
+        ModuleRegistry.shared.startAll()
+
         SelfUpdater.shared.checkOnLaunchIfDue()
         MenuBarPins.shared.start()
-        ScrollReverser.shared.start()
-        KeyboardSoundEngine.shared.registerShortcut()
-        KeyboardSoundEngine.shared.start()
         SettingsWindowController.shared.restoreAfterRelaunchIfNeeded()
-
-        // Extra Quick Panel actions from the newer features.
-        QuickPanelRegistry.extraItems += [
-            QuickPanelItem(id: "clipboard", title: "Clipboard", symbol: "doc.on.clipboard.fill", color: .teal) {
-                ClipboardWindowController.shared.show()
-            },
-            QuickPanelItem(id: "stickyNote", title: "New Note", symbol: "note.text.badge.plus", color: .yellow) {
-                _ = StickyNotes.shared.newNote()
-            },
-            QuickPanelItem(id: "scrollReverser", title: "Scroll Reverser", symbol: "arrow.up.arrow.down", color: .mint) {
-                let reverser = ScrollReverser.shared
-                reverser.isEnabled.toggle()
-                Toast.shared.show(reverser.isEnabled ? "Scroll Reverser on" : "Scroll Reverser off",
-                                  message: reverser.needsAccessibility ? "Allow Accessibility in Settings ▸ Scroll Reverser." : nil,
-                                  symbol: "arrow.up.arrow.down")
-            },
-            QuickPanelItem(id: "keyboardSounds", title: "Keyboard Sounds", symbol: "keyboard.fill", color: .orange) {
-                KeyboardSoundEngine.shared.toggle()
-            },
-        ]
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -68,23 +35,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Lets a running screen recording finish saving before the app quits.
+    /// Lets modules finish work before quitting (a screen recording saving its file).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        ScreenRecorder.shared.handleTermination()
+        ModuleRegistry.shared.shouldTerminate()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        KeepAwake.shared.stop()
+        ModuleRegistry.shared.stopAll()
+        // The display and audio tabs belong to the app shell, not a module.
         BrightnessController.shared.restoreAll()
         AppVolumeMixer.shared.shutdown()
-        ClipboardHistory.shared.save()
-        Scratchpad.shared.save()
-        StickyNotes.shared.save()
-        LidAwake.shared.prepareForQuit()
-        CameraMirror.shared.close()
-        if CleaningSession.shared.isActive {
-            CleaningSession.shared.finish()
-        }
-        KeyboardSoundEngine.shared.stop()
     }
 }
