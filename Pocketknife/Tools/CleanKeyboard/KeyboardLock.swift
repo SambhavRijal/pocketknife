@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PocketknifeKit
 
 /// Swallows every keyboard event (keys, modifiers, media/brightness keys) with a
 /// CGEventTap. Needs Accessibility permission. Mouse and trackpad keep working.

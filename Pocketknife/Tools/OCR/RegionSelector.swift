@@ -1,4 +1,5 @@
 import AppKit
+import PocketknifeKit
 
 /// Dims every screen and lets the user drag a rectangle, like ⌘⇧4. Esc cancels.
 @MainActor

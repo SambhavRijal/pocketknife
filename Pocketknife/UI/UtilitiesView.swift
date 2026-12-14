@@ -1,5 +1,6 @@
 import KeyboardShortcuts
 import SwiftUI
+import PocketknifeKit
 
 /// One row in the Utilities tab, contributed by a module. Opening it shows `panel` in the popover.
 struct UtilityItem: Identifiable, Hashable {

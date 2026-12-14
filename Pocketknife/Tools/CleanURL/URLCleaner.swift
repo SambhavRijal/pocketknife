@@ -1,4 +1,5 @@
 import Foundation
+import PocketknifeKit
 
 /// Removes tracking parameters from links and unwraps well-known redirect wrappers
 /// (Google, Facebook, Reddit, YouTube…). Pure Foundation, no network: shorteners like

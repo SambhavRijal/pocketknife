@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 // The Cleaner's logic: measure a fixed set of cache/log/build folders, let the user pick,
 // and move the picked items to the Trash. The Trash itself is only measured and, after a

@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// Full-screen black/white surface for spotting dust and smudges.
 /// Click to switch colors, hold for 2 seconds to exit. The keyboard stays locked.

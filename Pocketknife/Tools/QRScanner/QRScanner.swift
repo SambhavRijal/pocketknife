@@ -1,5 +1,6 @@
 import AVFoundation
 import Vision
+import PocketknifeKit
 
 /// Live camera feed + Vision QR detection. (`AVCaptureMetadataOutput` isn't available on macOS.)
 /// Stops the camera as soon as a code is found.

@@ -1,6 +1,7 @@
 import AppKit
 import KeyboardShortcuts
 import Observation
+import PocketknifeKit
 
 extension KeyboardShortcuts.Name {
     /// Cleans the link on the clipboard. No default.

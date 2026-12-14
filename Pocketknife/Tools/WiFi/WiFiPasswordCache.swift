@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import PocketknifeKit
 
 /// Pocketknife's own copy of Wi-Fi passwords, kept in the user's login keychain.
 ///

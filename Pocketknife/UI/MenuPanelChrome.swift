@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 // The frame around the tools: a vertical side rail (tabs, then Settings / Quit at its foot)
 // and, beside it, a header with the Nepali date and weather over the selected tab's content.

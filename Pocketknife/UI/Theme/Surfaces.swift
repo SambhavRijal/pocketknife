@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// The one place that decides how Pocketknife's own surfaces (tiles, cards, toasts) look:
 /// real Liquid Glass on macOS 26+, or the classic flat style on older macOS / "Solid".

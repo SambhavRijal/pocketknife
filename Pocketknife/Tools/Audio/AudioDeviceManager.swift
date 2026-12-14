@@ -2,6 +2,7 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 import Observation
+import PocketknifeKit
 
 /// Output and input devices, the default of each, and the default devices' volume and mute.
 /// Listens to Core Audio so plugging in headphones, switching in Control Center or pressing

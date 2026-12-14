@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import PocketknifeKit
 
 /// Checks GitHub Releases for newer versions of Pocketknife, displays release notes,
 /// and upgrades the app either through Homebrew (when installed via cask) or by downloading

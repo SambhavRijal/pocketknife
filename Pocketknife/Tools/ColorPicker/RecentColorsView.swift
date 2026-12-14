@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// Last picked colors, shown under the Capture grid once something has been picked.
 struct RecentColorsView: View {

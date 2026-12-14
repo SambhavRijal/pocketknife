@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import CoreMedia
 import ScreenCaptureKit
+import PocketknifeKit
 
 /// One screen recording: an `SCStream` feeding an `AVAssetWriter` that writes a .mov with
 /// up to three tracks — video, system audio, microphone (audio tracks kept separate).

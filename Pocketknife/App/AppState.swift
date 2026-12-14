@@ -1,4 +1,5 @@
 import Observation
+import PocketknifeKit
 
 /// App-wide UI state shared by the menu bar icon, the popover and the tools.
 @Observable

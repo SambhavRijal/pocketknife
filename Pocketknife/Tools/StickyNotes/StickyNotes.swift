@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import PocketknifeKit
 
 /// Pocketknife's own sticky notes: small floating windows that remember their text, colour,
 /// position and size. Everything is saved as JSON in Application Support and reopened on launch.

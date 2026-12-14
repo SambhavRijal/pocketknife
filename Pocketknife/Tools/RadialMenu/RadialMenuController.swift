@@ -4,6 +4,7 @@ import CoreGraphics
 import KeyboardShortcuts
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 extension KeyboardShortcuts.Name {
     /// Hold to show the radial menu. No default, so it never clashes until you set one.

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 /// Body of the Media Tools utility (the lead draws the back button and title).
 struct MediaToolsPanel: View {

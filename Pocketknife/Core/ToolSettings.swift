@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PocketknifeKit
 
 /// User preferences for tools (enable/disable), persisted in UserDefaults.
 @Observable

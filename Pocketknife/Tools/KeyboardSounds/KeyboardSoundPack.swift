@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import PocketknifeKit
 
 /// Broad acoustic character of a mechanical switch profile.
 enum SwitchAcousticProfile: String, CaseIterable, Identifiable, Codable {

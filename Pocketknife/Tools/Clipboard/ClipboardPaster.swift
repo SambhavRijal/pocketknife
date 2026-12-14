@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import PocketknifeKit
 
 /// Puts content on the clipboard and pastes it into another app by synthesising ⌘V.
 /// Synthesising key presses needs Accessibility; without it the content is only copied.

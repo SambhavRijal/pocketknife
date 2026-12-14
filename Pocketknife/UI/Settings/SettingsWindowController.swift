@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// Which Settings page is showing. Shared so the window can be opened on a given page.
 @Observable

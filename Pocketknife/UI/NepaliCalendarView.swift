@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// A month of the Bikram Sambat calendar, like a wall patro: Nepali day numbers with the
 /// A.D. day underneath, Saturdays in red, today highlighted. Click a day to see both dates.

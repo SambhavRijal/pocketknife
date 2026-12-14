@@ -1,5 +1,6 @@
 import Foundation
 import IOKit
+import PocketknifeKit
 
 /// A snapshot of the battery, read from `AppleSmartBattery` in the IORegistry.
 struct BatteryInfo {

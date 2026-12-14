@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// Picks a pixel with the system magnifier loupe and keeps the last 10 colors.
 @Observable

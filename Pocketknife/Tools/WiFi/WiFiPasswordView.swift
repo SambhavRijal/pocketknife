@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 @MainActor
 enum WiFiPasswordWindow {

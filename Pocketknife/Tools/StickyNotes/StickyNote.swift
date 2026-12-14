@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// One sticky note: its text, colour, window frame and whether it floats above other windows.
 /// Saved as JSON by `StickyNotes`.

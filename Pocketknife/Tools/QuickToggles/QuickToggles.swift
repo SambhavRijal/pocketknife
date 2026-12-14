@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// One switch or one-shot action in the Toggles tab.
 enum QuickToggle: String, CaseIterable, Identifiable {

@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// Keeps the Mac running with the lid closed (`pmset -a disablesleep 1`).
 ///

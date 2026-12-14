@@ -1,5 +1,6 @@
 import AppKit
 @preconcurrency import AVFoundation
+import PocketknifeKit
 
 /// Camera Mirror: a quick, mirrored camera preview that drops down under the menu bar,
 /// like a pocket mirror before a call. Click anywhere else or press Esc to close; the

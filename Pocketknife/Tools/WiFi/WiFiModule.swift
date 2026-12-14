@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// Wi-Fi Password (show the saved password + join QR) and Join via QR (scan and join).
 @MainActor

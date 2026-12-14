@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// The square on the left of a clipboard row: image thumbnail, file icon, or a coloured symbol.
 struct ClipboardItemIcon: View {

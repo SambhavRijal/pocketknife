@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import IOKit
 import os
+import PocketknifeKit
 
 // Hardware brightness for external monitors over DDC/CI on Apple Silicon.
 //

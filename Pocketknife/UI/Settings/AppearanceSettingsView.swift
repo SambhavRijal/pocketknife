@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// Settings ▸ Appearance, modelled on System Settings ▸ Appearance:
 /// Auto / Light / Dark thumbnails, plus how the tools are laid out in the menu.

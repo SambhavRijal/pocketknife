@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// The Screenshots tab: the newest capture large on top, then a grid of recent ones.
 /// Click to Quick Look, hover for actions, drag a thumbnail out into any app.

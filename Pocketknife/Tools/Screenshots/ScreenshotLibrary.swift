@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 /// One screenshot or screen recording found in the screenshot folder.
 struct ScreenshotItem: Identifiable, Hashable, Sendable {

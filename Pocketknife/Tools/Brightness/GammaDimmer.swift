@@ -1,4 +1,5 @@
 import CoreGraphics
+import PocketknifeKit
 
 /// Software dimming for displays without hardware brightness control (most TVs, AirPlay and
 /// Sidecar targets, monitors without DDC/CI): scales the display's gamma transfer table.

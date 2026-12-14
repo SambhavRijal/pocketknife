@@ -1,6 +1,7 @@
 import AppKit
 import KeyboardShortcuts
 import SwiftUI
+import PocketknifeKit
 
 // Pocketknife's Settings window: its own layout rather than a System Settings clone.
 // A sidebar with the brand, a search field and grouped pages (About pinned at the foot),

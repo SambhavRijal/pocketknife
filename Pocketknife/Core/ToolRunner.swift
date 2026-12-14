@@ -1,4 +1,5 @@
 import AppKit
+import PocketknifeKit
 
 /// Single entry point for launching a tool, from the popover, a global hotkey, the radial menu
 /// or the Quick Panel. What each tool does lives in its `ToolDescriptor`.
@@ -6,10 +7,7 @@ import AppKit
 final class ToolRunner {
     static let shared = ToolRunner()
 
-    enum Source {
-        case menu
-        case hotkey
-    }
+    typealias Source = ToolRunSource
 
     private init() {}
 

@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// One feature of Pocketknife: a tile tool, a utility, a background service, or a mix.
 ///
@@ -122,76 +123,4 @@ final class ModuleRegistry {
     var quickPanelItems: [QuickPanelItem] {
         modules.flatMap { $0.quickPanelItems }
     }
-}
-
-// MARK: - Tools
-
-/// Everything the shell needs to show and run one tile tool.
-struct ToolDescriptor {
-    let id: ToolID
-    let title: String
-    let summary: String
-    let symbol: String
-    /// Icon while a toggle tool is on.
-    let activeSymbol: String
-    let group: ToolGroup
-    /// The tile icon is tinted with it, and filled with it while switched on.
-    let tint: Color
-    /// Toggle tools show on/off state and change the menu bar icon while on.
-    let isToggle: Bool
-    /// Close the popover before running (anything that takes over the screen or opens a window).
-    let dismissesMenu: Bool
-    let requiredPermissions: [Permission]
-    /// Runs the tool once it's enabled and its permissions are granted.
-    let run: @MainActor (ToolRunner.Source) -> Void
-
-    init(
-        id: ToolID,
-        title: String,
-        summary: String,
-        symbol: String,
-        activeSymbol: String? = nil,
-        group: ToolGroup,
-        tint: Color,
-        isToggle: Bool = false,
-        dismissesMenu: Bool = true,
-        requiredPermissions: [Permission] = [],
-        run: @escaping @MainActor (ToolRunner.Source) -> Void
-    ) {
-        self.id = id
-        self.title = title
-        self.summary = summary
-        self.symbol = symbol
-        self.activeSymbol = activeSymbol ?? symbol
-        self.group = group
-        self.tint = tint
-        self.isToggle = isToggle
-        self.dismissesMenu = dismissesMenu
-        self.requiredPermissions = requiredPermissions
-        self.run = run
-    }
-}
-
-/// Registered tool descriptors, readable from anywhere (ids, titles and icons are plain data).
-/// Filled on the main thread at launch, before anything reads it.
-enum ToolCatalog {
-    nonisolated(unsafe) private static var descriptors: [String: ToolDescriptor] = [:]
-    nonisolated(unsafe) private static var order: [ToolID] = []
-
-    static func register(_ descriptor: ToolDescriptor) {
-        guard descriptors[descriptor.id.rawValue] == nil else { return }
-        descriptors[descriptor.id.rawValue] = descriptor
-        order.append(descriptor.id)
-    }
-
-    static func descriptor(for id: ToolID) -> ToolDescriptor? {
-        descriptors[id.rawValue]
-    }
-
-    static func contains(_ rawValue: String) -> Bool {
-        descriptors[rawValue] != nil
-    }
-
-    /// In registration order.
-    static var all: [ToolID] { order }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import PocketknifeKit
 
 /// Screen Ruler: crosshair with coordinates; drag to measure. Needs no permission
 /// because it never captures the screen; it just draws over it.

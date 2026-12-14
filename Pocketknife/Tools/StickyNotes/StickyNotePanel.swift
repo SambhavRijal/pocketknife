@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// The window for one sticky note: titled (for native resizing, rounded corners and shadow)
 /// but with the title bar hidden, so the SwiftUI note fills it. Non-activating, so typing in a

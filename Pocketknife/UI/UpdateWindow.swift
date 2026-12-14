@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// Owns the software update prompt window so it always opens in front of other apps
 /// (even in a Dock-less menu bar app).

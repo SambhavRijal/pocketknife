@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 // The stat tabs: CPU, Memory, Network, Storage, Temperature. Each is one card.
 // Whichever is showing samples every 2 s; nothing runs while the menu is closed.

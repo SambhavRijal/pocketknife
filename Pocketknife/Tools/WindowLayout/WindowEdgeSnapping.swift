@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import SwiftUI
+import PocketknifeKit
 
 /// Watches global mouse drags; when another app's window is being dragged and the pointer
 /// touches a screen edge, shows a preview of the target area and snaps the window on release.

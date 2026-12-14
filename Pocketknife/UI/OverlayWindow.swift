@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// Borderless window covering a whole screen, above everything else
 /// (used by Clean Keyboard, Clean Screen and the Grab Text region selector).

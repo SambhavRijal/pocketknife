@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import PocketknifeKit
 
 // The system calls behind the Toggles tab. Nothing here is tied to the main actor: the
 // shell and AppleScript helpers block, so `QuickToggles` runs them on a background task.

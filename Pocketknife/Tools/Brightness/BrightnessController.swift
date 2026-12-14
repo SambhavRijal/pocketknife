@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import PocketknifeKit
 
 /// Brightness for every connected display, each through the best route it supports:
 /// DisplayServices for Apple panels, DDC/CI for external monitors that answer it, and gamma

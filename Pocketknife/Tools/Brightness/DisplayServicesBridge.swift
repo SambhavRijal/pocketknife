@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PocketknifeKit
 
 /// Hardware brightness for Apple panels — the built-in display, and Apple external displays
 /// such as the Studio Display or Pro Display XDR — through the private DisplayServices framework.

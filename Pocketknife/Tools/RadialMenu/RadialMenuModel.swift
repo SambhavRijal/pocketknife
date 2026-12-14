@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 // Data behind the radial menu: what each slot does, how it looks, and how the
 // menu is opened. Everything here is plain `Codable` values so the slot list can

@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import CoreWLAN
+import PocketknifeKit
 
 enum WiFiSecurity: String {
     case wpa = "WPA"

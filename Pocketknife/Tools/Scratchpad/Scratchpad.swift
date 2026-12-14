@@ -3,6 +3,7 @@ import KeyboardShortcuts
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 extension KeyboardShortcuts.Name {
     /// Shows or hides the Scratchpad window. No default.

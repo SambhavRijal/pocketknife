@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// A color picked from the screen, stored as sRGB components (0...1).
 struct PickedColor: Codable, Hashable, Identifiable {

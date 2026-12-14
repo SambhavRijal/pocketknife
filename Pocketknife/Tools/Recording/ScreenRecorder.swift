@@ -3,6 +3,7 @@ import AVFoundation
 import KeyboardShortcuts
 import Observation
 import ScreenCaptureKit
+import PocketknifeKit
 
 extension KeyboardShortcuts.Name {
     /// Start / stop a screen recording. No default.

@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// The menu bar popover: a vertical rail of tabs on the left (Settings / Quit at its foot) and,
 /// beside it, the header (Nepali date + weather) over the selected tab. Chrome lives in MenuPanelChrome.swift.

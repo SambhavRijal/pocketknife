@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// The Toggles tab: a grid of system switches (scroll direction, Dock, Finder, appearance)
 /// and one-shot actions, then the sticky notes card. Each switch shows the system's real

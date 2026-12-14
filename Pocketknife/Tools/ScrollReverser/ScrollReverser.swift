@@ -3,6 +3,7 @@ import CoreGraphics
 import IOKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 // Scroll Reverser: per-device scroll direction, like the Scroll Reverser app.
 //

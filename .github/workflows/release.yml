@@ -97,6 +97,12 @@ jobs:
             exit 1
           fi
 
+          # Inside-out: embedded frameworks first, with the same identity, then the app.
+          for FW in "$APP"/Contents/Frameworks/*.framework; do
+            [ -e "$FW" ] || continue
+            codesign --force --options runtime --timestamp=none \
+              --keychain "$KEYCHAIN" --sign "$IDENTITY" "$FW"
+          done
           codesign --force --options runtime --timestamp=none \
             --entitlements Config/Pocketknife.entitlements \
             --keychain "$KEYCHAIN" --sign "$IDENTITY" "$APP"

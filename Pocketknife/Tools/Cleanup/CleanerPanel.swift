@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// The Cleaner utility: measured categories with checkboxes and expandable top items,
 /// the Trash, a "Clean" button that moves the selection to the Trash, and the weekly reminder.

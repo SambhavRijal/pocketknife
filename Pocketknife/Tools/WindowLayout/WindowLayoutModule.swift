@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 extension SettingsPane {
     static let windowLayout = SettingsPane(

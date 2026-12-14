@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// The Uninstaller utility: a searchable list of apps; pick one (or drop one here) to see
 /// it and its leftovers as a checklist, then move the checked items to the Trash.

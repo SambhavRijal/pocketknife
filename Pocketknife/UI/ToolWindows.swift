@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// Opens small, regular tool windows (Wi-Fi Password, QR scanner), one per id.
 @MainActor

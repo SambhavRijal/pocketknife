@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// One action the Quick Panel can show.
 struct QuickPanelItem: Identifiable {

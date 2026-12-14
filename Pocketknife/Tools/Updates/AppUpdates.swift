@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import PocketknifeKit
 
 /// An app with a newer version available.
 struct AppUpdate: Identifiable, Hashable, Sendable {

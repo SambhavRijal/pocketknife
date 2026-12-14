@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 @MainActor
 final class UninstallerModule: PocketknifeModule {

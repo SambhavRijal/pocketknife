@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 @MainActor
 final class ScreenRecordingModule: PocketknifeModule {

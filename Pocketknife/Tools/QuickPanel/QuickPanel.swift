@@ -2,6 +2,7 @@ import AppKit
 import KeyboardShortcuts
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 extension KeyboardShortcuts.Name {
     /// Opens the Quick Panel. Default ⌃⌘V.

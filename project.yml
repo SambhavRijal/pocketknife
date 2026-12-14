@@ -12,6 +12,26 @@ packages:
     from: 2.0.0
 
 targets:
+  # Shared code that the app and installable tool bundles both link against.
+  PocketknifeKit:
+    type: framework
+    platform: macOS
+    sources:
+      - path: PocketknifeKit
+    settings:
+      base:
+        PRODUCT_NAME: PocketknifeKit
+        PRODUCT_BUNDLE_IDENTIFIER: com.sambhavrijal.PocketknifeKit
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "V363U5VUKS"
+        SKIP_INSTALL: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        DEAD_CODE_STRIPPING: YES
+
   Pocketknife:
     type: application
     platform: macOS
@@ -23,6 +43,8 @@ targets:
         type: folder
         buildPhase: resources
     dependencies:
+      - target: PocketknifeKit
+        embed: true
       - package: KeyboardShortcuts
     settings:
       base:

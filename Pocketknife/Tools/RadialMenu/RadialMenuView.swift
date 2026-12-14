@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// The ring itself: a backdrop (frosted disc, thin outline or nothing, per Settings ▸ Radial Menu),
 /// up to eight round action buttons around the Pocketknife centre, and the pointed-at wedge lit.

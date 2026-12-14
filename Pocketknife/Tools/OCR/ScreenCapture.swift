@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import PocketknifeKit
 
 /// Captures part of a display with ScreenCaptureKit (needs Screen Recording permission).
 /// Works on anything visible: videos, images, PDFs, other apps.

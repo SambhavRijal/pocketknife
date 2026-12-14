@@ -1,6 +1,7 @@
 import AppKit
 import KeyboardShortcuts
 import SwiftUI
+import PocketknifeKit
 
 /// Every way Window Layout can arrange a window.
 enum WindowLayout: String, CaseIterable, Identifiable {

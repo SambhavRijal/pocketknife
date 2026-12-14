@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// A small, non-interactive HUD at the top of the screen ("Copied!", previews, etc.).
 @MainActor

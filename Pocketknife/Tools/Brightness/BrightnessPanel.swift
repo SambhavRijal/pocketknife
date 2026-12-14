@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// The Display tab: a brightness slider for every connected display.
 struct BrightnessPanel: View {

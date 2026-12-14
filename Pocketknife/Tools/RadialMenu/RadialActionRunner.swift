@@ -1,4 +1,5 @@
 import AppKit
+import PocketknifeKit
 
 /// Performs a radial menu slot's action.
 @MainActor

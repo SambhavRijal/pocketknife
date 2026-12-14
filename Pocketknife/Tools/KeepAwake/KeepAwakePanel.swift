@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketknifeKit
 
 /// Shown under the Power grid while Keep Awake is on.
 struct KeepAwakePanel: View {

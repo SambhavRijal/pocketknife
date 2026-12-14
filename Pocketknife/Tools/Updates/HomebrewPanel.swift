@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// Homebrew manager: installed formulae and casks, search (local + remote), install / upgrade /
 /// uninstall, update, cleanup, and the live output of whatever brew is doing.

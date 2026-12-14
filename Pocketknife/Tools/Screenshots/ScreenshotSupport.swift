@@ -2,6 +2,7 @@ import AppKit
 import ImageIO
 import Quartz
 import QuickLookThumbnailing
+import PocketknifeKit
 
 // Helpers for the Screenshots tab: cached thumbnails, Quick Look and pinning a saved file.
 

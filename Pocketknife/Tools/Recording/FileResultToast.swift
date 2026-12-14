@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// A toast for a finished file (recording, converted media) with Reveal and Copy buttons.
 /// Unlike `Toast`, it takes clicks; it never activates the app or steals focus.

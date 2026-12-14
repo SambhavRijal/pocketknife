@@ -1,6 +1,7 @@
 import AppKit
 import KeyboardShortcuts
 import SwiftUI
+import PocketknifeKit
 
 /// Body of the Clipboard drill-in panel in the popover's Utilities tab (the lead draws the
 /// back button and title). Search, pinned + recent items, click to copy, hover to pin/delete.

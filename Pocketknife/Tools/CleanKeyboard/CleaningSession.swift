@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// Runs a Clean Keyboard or Clean Screen session: locks the keyboard, covers every
 /// display, counts down, and always unlocks when the timer ends.

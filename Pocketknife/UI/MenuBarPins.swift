@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// Something that can live in the menu bar as its own item, next to the Pocketknife icon,
 /// like the separate readouts in the Stats app.

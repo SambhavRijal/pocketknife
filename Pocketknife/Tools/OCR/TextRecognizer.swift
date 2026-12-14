@@ -1,6 +1,7 @@
 import CoreGraphics
 import Vision
 import VisionKit
+import PocketknifeKit
 
 struct RecognitionResult {
     var text: String

@@ -1,4 +1,5 @@
 import Foundation
+import PocketknifeKit
 
 /// Reads temperature sensors through IOKit's HID event system.
 ///

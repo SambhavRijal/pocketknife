@@ -3,6 +3,7 @@ import AVFoundation
 import CoreText
 import ImageIO
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 /// The local conversions behind Media Tools. Nothing leaves the Mac.
 enum MediaProcessors {

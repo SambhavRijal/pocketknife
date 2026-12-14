@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// Helpers for the menu bar panel. Kept as the entry point the tools already call.
 @MainActor

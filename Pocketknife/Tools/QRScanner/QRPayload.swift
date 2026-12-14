@@ -1,4 +1,5 @@
 import Foundation
+import PocketknifeKit
 
 /// What a scanned QR code contains.
 enum QRPayload {

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 // The floating clipboard history (default ⌃⌥⌘V): a non-activating panel near the pointer, so the
 // app you were typing in stays frontmost and receives the paste.

@@ -1,4 +1,5 @@
 import Foundation
+import PocketknifeKit
 
 /// The modules compiled into the app, in the order they register and start.
 ///

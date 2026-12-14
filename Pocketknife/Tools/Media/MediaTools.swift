@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 enum MediaTool: String, CaseIterable, Identifiable {
     case compress, gif, convert, watermark, text

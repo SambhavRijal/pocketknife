@@ -2,6 +2,7 @@ import AppKit
 import KeyboardShortcuts
 import SwiftUI
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 /// Settings ▸ Radial Menu: turn it on, choose how it opens, try it in a live
 /// preview, and add, remove, reorder and edit its actions.

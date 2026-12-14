@@ -15,5 +15,10 @@
 	<!-- Microphone track in screen recordings -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
+	<!-- Release builds are signed with a self-signed certificate, which has no Apple Team ID,
+	     so macOS's same-team check can't approve the embedded PocketknifeKit framework or
+	     installed tool bundles. The app verifies tool bundles' signatures itself instead. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
 </dict>
 </plist>

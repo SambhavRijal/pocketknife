@@ -1,6 +1,7 @@
 import AppKit
 import IOKit.pwr_mgt
 import Observation
+import PocketknifeKit
 
 /// Keeps the screen or the Mac awake with an IOKit power assertion.
 @Observable

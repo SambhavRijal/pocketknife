@@ -1,4 +1,5 @@
 import KeyboardShortcuts
+import PocketknifeKit
 
 extension KeyboardShortcuts.Name {
     /// One recordable global shortcut per tool. No defaults, so nothing clashes

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PocketknifeKit
 
 /// Low-level readers for CPU, memory, storage and processes (all public APIs).
 enum SystemStats {

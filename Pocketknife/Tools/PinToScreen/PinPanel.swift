@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 /// A borderless, always-on-top window showing one pinned capture.
 final class PinPanel: NSPanel {

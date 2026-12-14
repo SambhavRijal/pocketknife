@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// Look and feel. Like macOS's own apps and most menu bar apps, Pocketknife has no private
 /// colour themes: accent colour, Liquid Glass and transparency come from System Settings ▸

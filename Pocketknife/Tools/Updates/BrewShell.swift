@@ -1,4 +1,5 @@
 import Foundation
+import PocketknifeKit
 
 /// Runs command-line tools (brew, mas) off the main thread, streaming their output line by line.
 ///

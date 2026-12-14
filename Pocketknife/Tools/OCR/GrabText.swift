@@ -1,4 +1,5 @@
 import AppKit
+import PocketknifeKit
 
 /// Grab Text: select a region → capture → OCR → clipboard. Offers QR/barcode contents too.
 @MainActor

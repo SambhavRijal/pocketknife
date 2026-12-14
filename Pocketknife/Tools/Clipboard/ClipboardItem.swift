@@ -3,6 +3,7 @@ import CryptoKit
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 /// One entry in the clipboard history. Text lives in the JSON; images and rich-text
 /// representations live next to it as files named after the item's id (see `ClipboardStore`).

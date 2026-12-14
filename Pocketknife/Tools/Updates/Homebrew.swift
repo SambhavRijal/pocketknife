@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import PocketknifeKit
 
 /// One Homebrew formula or cask, installed or found by search.
 struct BrewPackage: Identifiable, Hashable, Sendable {

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// Drill-in body for Utilities ▸ Window Layout: a grid of clickable layout diagrams that
 /// arrange the window of the app that was in front before the popover opened.

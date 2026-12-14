@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 /// App updates from Homebrew casks, the Mac App Store and developers' own (Sparkle) feeds.
 struct AppUpdatesPanel: View {

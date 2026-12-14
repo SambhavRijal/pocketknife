@@ -1,5 +1,6 @@
 import KeyboardShortcuts
 import SwiftUI
+import PocketknifeKit
 
 /// Drill-in body for Clean URL in the popover's Utilities tab.
 struct CleanURLPanel: View {

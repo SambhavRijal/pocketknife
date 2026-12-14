@@ -2,6 +2,7 @@ import AppKit
 import KeyboardShortcuts
 import SwiftUI
 import UniformTypeIdentifiers
+import PocketknifeKit
 
 /// Settings ▸ Clipboard.
 struct ClipboardSettingsView: View {

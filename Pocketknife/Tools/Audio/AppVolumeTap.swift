@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import PocketknifeKit
 
 // Per-app gain with Core Audio process taps (macOS 14.2+).
 //

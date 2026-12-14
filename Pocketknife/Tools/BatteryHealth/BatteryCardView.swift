@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import PocketknifeKit
 
 /// Keeps a short history of battery readings while the Battery card is open, so the charts
 /// survive switching tabs. Nothing runs while the card is hidden.

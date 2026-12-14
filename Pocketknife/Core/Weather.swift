@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PocketknifeKit
 
 /// Current weather for the menu header, from Open-Meteo (free, no account or API key).
 ///

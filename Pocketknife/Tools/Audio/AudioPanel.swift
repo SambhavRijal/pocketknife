@@ -1,6 +1,7 @@
 import AppKit
 import CoreAudio
 import SwiftUI
+import PocketknifeKit
 
 // The Audio tab: the default output and input (device, volume, mute, switch device) and a
 // per-app volume mixer. Everything updates live from Core Audio.

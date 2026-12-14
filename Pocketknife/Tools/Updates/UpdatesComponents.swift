@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 // Small views shared by the Homebrew and App Updates panels.
 

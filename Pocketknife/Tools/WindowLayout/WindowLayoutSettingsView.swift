@@ -1,5 +1,6 @@
 import KeyboardShortcuts
 import SwiftUI
+import PocketknifeKit
 
 /// Settings pane for Window Layout: shortcuts, edge snapping and gaps.
 struct WindowLayoutSettingsView: View {

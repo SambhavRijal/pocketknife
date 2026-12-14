@@ -1,6 +1,7 @@
 import AppKit
 import KeyboardShortcuts
 import SwiftUI
+import PocketknifeKit
 
 /// Body of the Screen Recording utility (the lead draws the back button and title).
 struct ScreenRecordingPanel: View {

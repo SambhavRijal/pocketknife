@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import PocketknifeKit
 
 // Building blocks for the popover's information cards (System, Battery, …):
 // one rounded card split into sections by hairlines, small grey section titles,

@@ -1,14 +1,14 @@
 import Foundation
 
-enum Permission: String, CaseIterable, Identifiable {
+public enum Permission: String, CaseIterable, Identifiable, Sendable {
     case screenRecording
     case accessibility
     case camera
     case location
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .screenRecording: "Screen Recording"
         case .accessibility: "Accessibility"
@@ -17,7 +17,7 @@ enum Permission: String, CaseIterable, Identifiable {
         }
     }
 
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .screenRecording: "rectangle.dashed.badge.record"
         case .accessibility: "accessibility"
@@ -27,7 +27,7 @@ enum Permission: String, CaseIterable, Identifiable {
     }
 
     /// Friendly, specific reason shown before asking.
-    var explanation: String {
+    public var explanation: String {
         switch self {
         case .screenRecording:
             "Lets Grab Text and Pin to Screen capture the area you select, so they work on images, videos, PDFs and other apps. Pocketknife only captures the region you drag, and never saves it on its own."
@@ -40,12 +40,12 @@ enum Permission: String, CaseIterable, Identifiable {
         }
     }
 
-    var usedBy: [ToolID] {
+    public var usedBy: [ToolID] {
         ToolID.allCases.filter { $0.requiredPermissions.contains(self) }
     }
 
     /// Deep link to the matching pane in System Settings ▸ Privacy & Security.
-    var settingsURL: URL {
+    public var settingsURL: URL {
         let anchor = switch self {
         case .screenRecording: "Privacy_ScreenCapture"
         case .accessibility: "Privacy_Accessibility"
@@ -56,12 +56,12 @@ enum Permission: String, CaseIterable, Identifiable {
     }
 }
 
-enum PermissionStatus {
+public enum PermissionStatus: Sendable {
     case granted
     case notDetermined
     case denied
 
-    var label: String {
+    public var label: String {
         switch self {
         case .granted: "Granted"
         case .notDetermined: "Not requested"

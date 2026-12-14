@@ -1,6 +1,7 @@
 import AppKit
 import KeyboardShortcuts
 import Observation
+import PocketknifeKit
 
 extension KeyboardShortcuts.Name {
     /// Opens the floating clipboard history window. Default ⌃⌥⌘V.

@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import SwiftUI
+import PocketknifeKit
 
 // Shared plumbing for the Uninstaller and the Cleaner: measuring folders, the allow-list
 // that decides what may ever be moved to the Trash, the move itself, and a few small views.

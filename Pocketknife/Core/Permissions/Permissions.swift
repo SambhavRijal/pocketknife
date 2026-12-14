@@ -5,6 +5,7 @@ import CoreGraphics
 import CoreLocation
 import Observation
 import ScreenCaptureKit
+import PocketknifeKit
 
 /// Checks and requests the privacy permissions Pocketknife's tools need.
 @Observable

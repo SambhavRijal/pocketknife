@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PocketknifeKit
 
 /// Samples system stats while a stat card or pin needs them (nothing runs otherwise).
 @Observable

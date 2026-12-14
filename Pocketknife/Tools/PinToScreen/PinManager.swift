@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import PocketknifeKit
 
 /// Pin to Screen: capture an area and keep it floating above every window.
 @Observable

@@ -3,6 +3,7 @@ import CoreServices
 import Observation
 import Security
 import SwiftUI
+import PocketknifeKit
 
 // The Uninstaller's logic: list the apps, find what an app left in ~/Library, and move the
 // checked items to the Trash after the user confirms. Apple's apps are never listed, and
