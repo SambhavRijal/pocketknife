@@ -11,6 +11,13 @@ import SwiftUI
 // device gets its own row: direction, horizontal direction, a fixed step size for wheels,
 // and the stats Scroll Reverser shows. Events posted by other apps are left alone.
 // Needs Accessibility, like the radial menu's mouse button.
+//
+// The same tap can also reverse the trackpad swipe between desktops (Spaces) and full-screen
+// apps. That swipe isn't a scroll event: it reaches the Dock as a private "dock control" event
+// (CGS type 30, HID type 23). Flipping its progress and velocity makes the desktop follow
+// the fingers the other way while the swipe stays interactive. The field numbers are
+// undocumented; they come from open-source tools (iss, InstantSpaceSwitcher) and may change
+// with a macOS update.
 
 /// Which way content moves when you scroll.
 enum ReverserDirection: String, CaseIterable, Identifiable, Codable {
@@ -99,11 +106,21 @@ final class ScrollReverser {
         static let enabled = "scrollReverser.enabled"
         static let devices = "scrollReverser.devices"
         static let stats = "scrollReverser.stats"
+        static let reverseSpaceSwipes = "scrollReverser.reverseSpaceSwipes"
     }
 
     var isEnabled: Bool {
         didSet { UserDefaults.standard.set(isEnabled, forKey: Keys.enabled); apply() }
     }
+
+    /// Reverse the three- or four-finger swipe between desktops and full-screen apps.
+    /// Independent of the per-device scroll settings.
+    var reversesSpaceSwipes: Bool {
+        didSet { UserDefaults.standard.set(reversesSpaceSwipes, forKey: Keys.reverseSpaceSwipes); apply() }
+    }
+
+    /// Something needs the event tap.
+    private var wantsTap: Bool { isEnabled || reversesSpaceSwipes }
 
     /// Every device seen so far, in the order they first scrolled.
     private(set) var devices: [ScrollDevice]
@@ -124,6 +141,7 @@ final class ScrollReverser {
     private init() {
         let defaults = UserDefaults.standard
         isEnabled = defaults.bool(forKey: Keys.enabled)
+        reversesSpaceSwipes = defaults.bool(forKey: Keys.reverseSpaceSwipes)
         devices = defaults.data(forKey: Keys.devices)
             .flatMap { try? JSONDecoder().decode([ScrollDevice].self, from: $0) } ?? []
         stats = defaults.data(forKey: Keys.stats)
@@ -140,7 +158,7 @@ final class ScrollReverser {
 
     /// Tries again to install the tap, e.g. once Accessibility has been granted.
     func retryIfNeeded() {
-        if isEnabled && !isRunning { apply() }
+        if wantsTap && !isRunning { apply() }
     }
 
     func device(_ id: String) -> ScrollDevice? {
@@ -172,7 +190,8 @@ final class ScrollReverser {
     // MARK: Tap
 
     private func apply() {
-        if isEnabled {
+        ScrollEventTap.reverseSpaceSwipes = reversesSpaceSwipes
+        if wantsTap {
             isRunning = ScrollEventTap.install()
             needsAccessibility = !isRunning
         } else {
@@ -210,6 +229,7 @@ final class ScrollReverser {
 
     /// Called by the tap (on the main run loop) for every hardware scroll event.
     fileprivate func handle(_ event: CGEvent) {
+        guard isEnabled else { return } // the tap may be on only for the desktop swipe
         guard let identity = identity(for: event) else { return } // posted by an app: leave it
         let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
         let id = identity.base + (continuous ? "#continuous" : "#discrete")
@@ -383,6 +403,18 @@ enum HIDSender {
 enum ScrollEventTap {
     nonisolated(unsafe) private static var tap: CFMachPort?
     nonisolated(unsafe) private static var runLoopSource: CFRunLoopSource?
+    /// Set from the main actor; read in the callback (also on the main run loop).
+    nonisolated(unsafe) static var reverseSpaceSwipes = false
+
+    /// Private event fields of the Dock's swipe gesture (see the note at the top of the file).
+    private static let cgsTypeField = CGEventField(rawValue: 55)!      // real event type
+    private static let hidTypeField = CGEventField(rawValue: 110)!     // IOHIDEventType
+    private static let swipeMotionField = CGEventField(rawValue: 123)! // horizontal or vertical
+    private static let swipeProgressField = CGEventField(rawValue: 124)! // cumulative distance
+    private static let swipeVelocityXField = CGEventField(rawValue: 129)!
+    private static let dockControlType: Int64 = 30
+    private static let hidDockSwipe: Int64 = 23
+    private static let horizontalMotion: Int64 = 1
 
     /// Installs the tap if it isn't already. False when macOS refuses (no Accessibility).
     static func install() -> Bool {
@@ -390,7 +422,8 @@ enum ScrollEventTap {
             CGEvent.tapEnable(tap: tap, enable: true)
             return true
         }
-        let mask = CGEventMask(1 << CGEventType.scrollWheel.rawValue)
+        // Scroll events, plus the Dock's swipe events (type 30, raw value only: not in CGEventType).
+        let mask = CGEventMask(1 << CGEventType.scrollWheel.rawValue) | CGEventMask(1 << dockControlType)
         guard let port = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
@@ -425,8 +458,21 @@ enum ScrollEventTap {
             MainActor.assumeIsolated {
                 ScrollReverser.shared.handle(event)
             }
+        } else if type.rawValue == UInt32(dockControlType), reverseSpaceSwipes {
+            reverseDockSwipe(event)
         }
         return Unmanaged.passUnretained(event)
+    }
+
+    /// Flips a real horizontal desktop swipe, so the desktop moves the other way.
+    private static func reverseDockSwipe(_ event: CGEvent) {
+        guard event.getIntegerValueField(cgsTypeField) == dockControlType,
+              event.getIntegerValueField(hidTypeField) == hidDockSwipe,
+              event.getIntegerValueField(swipeMotionField) == horizontalMotion,
+              // Only the trackpad's own events; swipes posted by apps are left alone.
+              event.getIntegerValueField(.eventSourceUnixProcessID) == 0 else { return }
+        event.setDoubleValueField(swipeProgressField, value: -event.getDoubleValueField(swipeProgressField))
+        event.setDoubleValueField(swipeVelocityXField, value: -event.getDoubleValueField(swipeVelocityXField))
     }
 }
 
@@ -469,6 +515,35 @@ struct ScrollReverserPanel: View {
                 }
             }
             .opacity(reverser.isEnabled ? 1 : 0.6)
+
+            PKCard {
+                PKCardSection("Gestures") {
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: "rectangle.split.3x1.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.indigo)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Reverse swipe between desktops")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("Flips the three- or four-finger trackpad swipe that moves between desktops and full-screen apps.")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 6)
+                        Toggle("Reverse swipe between desktops", isOn: $reverser.reversesSpaceSwipes)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                    }
+                    Label("Experimental: it uses an undocumented macOS gesture, so a macOS update could stop it working.",
+                          systemImage: "flask")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .pkAccent()
         .task {

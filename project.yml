@@ -17,6 +17,11 @@ targets:
     platform: macOS
     sources:
       - path: Pocketknife
+        excludes:
+          - "Resources/KeyboardSounds/**"
+      - path: Pocketknife/Resources/KeyboardSounds
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: KeyboardShortcuts
     settings:

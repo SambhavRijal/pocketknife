@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SelfUpdater.shared.checkOnLaunchIfDue()
         MenuBarPins.shared.start()
         ScrollReverser.shared.start()
+        KeyboardSoundEngine.shared.registerShortcut()
+        KeyboardSoundEngine.shared.start()
         SettingsWindowController.shared.restoreAfterRelaunchIfNeeded()
 
         // Extra Quick Panel actions from the newer features.
@@ -47,6 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Toast.shared.show(reverser.isEnabled ? "Scroll Reverser on" : "Scroll Reverser off",
                                   message: reverser.needsAccessibility ? "Allow Accessibility in Settings ▸ Scroll Reverser." : nil,
                                   symbol: "arrow.up.arrow.down")
+            },
+            QuickPanelItem(id: "keyboardSounds", title: "Keyboard Sounds", symbol: "keyboard.fill", color: .orange) {
+                KeyboardSoundEngine.shared.toggle()
             },
         ]
     }
@@ -80,5 +85,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CleaningSession.shared.isActive {
             CleaningSession.shared.finish()
         }
+        KeyboardSoundEngine.shared.stop()
     }
 }

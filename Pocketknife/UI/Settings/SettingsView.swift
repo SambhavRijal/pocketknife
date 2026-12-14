@@ -10,7 +10,7 @@ import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
     case overview, general, appearance
-    case tools, radialMenu, quickPanel, windowLayout, scrolling
+    case tools, radialMenu, quickPanel, windowLayout, scrolling, keyboardSounds
     case clipboard, scratchpad, cleanURL
     case permissions, about
 
@@ -26,6 +26,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .quickPanel: "Quick Panel"
         case .windowLayout: "Window Layout"
         case .scrolling: "Scroll Reverser"
+        case .keyboardSounds: "Keyboard Sounds"
         case .clipboard: "Clipboard"
         case .scratchpad: "Scratchpad"
         case .cleanURL: "Clean URL"
@@ -44,7 +45,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .radialMenu: "A ring of actions that opens around your pointer."
         case .quickPanel: "The floating panel of quick actions."
         case .windowLayout: "Snap, split and move windows with shortcuts."
-        case .scrolling: "Scroll direction and step size for each mouse and trackpad."
+        case .scrolling: "Scroll direction for each mouse and trackpad, and the swipe between desktops."
+        case .keyboardSounds: "Mechanical switch acoustics with profiles, volume, studio EQ and bass."
         case .clipboard: "Everything you've copied, kept and searchable."
         case .scratchpad: "A quick place for notes and snippets."
         case .cleanURL: "Strip tracking parameters out of copied links."
@@ -64,6 +66,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .quickPanel: "rectangle.stack.fill"
         case .windowLayout: "rectangle.split.2x1.fill"
         case .scrolling: "computermouse.fill"
+        case .keyboardSounds: "keyboard.fill"
         case .clipboard: "doc.on.clipboard.fill"
         case .scratchpad: "note.text"
         case .cleanURL: "link"
@@ -82,6 +85,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .quickPanel: .pink
         case .windowLayout: .blue
         case .scrolling: .mint
+        case .keyboardSounds: .orange
         case .clipboard: .teal
         case .scratchpad: .yellow
         case .cleanURL: .green
@@ -114,7 +118,7 @@ enum SettingsSection: CaseIterable, Identifiable {
     var panes: [SettingsPane] {
         switch self {
         case .app: [.overview, .general, .appearance]
-        case .tools: [.tools, .radialMenu, .quickPanel, .windowLayout, .scrolling]
+        case .tools: [.tools, .radialMenu, .quickPanel, .windowLayout, .scrolling, .keyboardSounds]
         case .utilities: [.clipboard, .scratchpad, .cleanURL]
         case .privacy: [.permissions]
         }
@@ -333,6 +337,7 @@ private struct SettingsPage: View {
                 case .quickPanel: QuickPanelSettingsView()
                 case .windowLayout: WindowLayoutSettingsView()
                 case .scrolling: ScrollingSettingsView()
+                case .keyboardSounds: KeyboardSoundsSettingsView()
                 case .clipboard: ClipboardSettingsView()
                 case .scratchpad: ScratchpadSettingsView()
                 case .cleanURL: CleanURLSettingsView()

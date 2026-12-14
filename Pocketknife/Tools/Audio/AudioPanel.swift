@@ -12,6 +12,7 @@ struct AudioPanel: View {
             AudioDeviceCard(scope: .output)
             AudioDeviceCard(scope: .input)
             AppMixerCard()
+            KeyboardSoundsAudioCard()
         }
         .onAppear {
             AudioDeviceManager.shared.start()

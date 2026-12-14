@@ -4,7 +4,7 @@ import SwiftUI
 /// Everything in the Utilities tab. Each one opens its own panel inside the popover.
 enum UtilityItem: String, CaseIterable, Identifiable {
     case screenshots, screenRecording, quickPanel, clipboard, appUpdates, cleaner, homebrew,
-         mediaTools, windowLayout, uninstaller, cleanURL, scratchpad
+         mediaTools, windowLayout, uninstaller, cleanURL, keyboardSounds, scratchpad
 
     var id: String { rawValue }
 
@@ -21,6 +21,7 @@ enum UtilityItem: String, CaseIterable, Identifiable {
         case .windowLayout: "Window layout"
         case .uninstaller: "Uninstaller"
         case .cleanURL: "Clean URL"
+        case .keyboardSounds: "Keyboard sounds"
         case .scratchpad: "Scratchpad"
         }
     }
@@ -38,6 +39,7 @@ enum UtilityItem: String, CaseIterable, Identifiable {
         case .windowLayout: "Snap windows into place"
         case .uninstaller: "Remove apps and their leftovers"
         case .cleanURL: "Strip tracking from links"
+        case .keyboardSounds: "Mechanical switch clicks, EQ & bass"
         case .scratchpad: "Quick notes in tabs"
         }
     }
@@ -55,6 +57,7 @@ enum UtilityItem: String, CaseIterable, Identifiable {
         case .windowLayout: "rectangle.split.2x1.fill"
         case .uninstaller: "xmark.app.fill"
         case .cleanURL: "link"
+        case .keyboardSounds: "keyboard.fill"
         case .scratchpad: "note.text"
         }
     }
@@ -72,6 +75,7 @@ enum UtilityItem: String, CaseIterable, Identifiable {
         case .windowLayout: .blue
         case .uninstaller: .red
         case .cleanURL: .green
+        case .keyboardSounds: .orange
         case .scratchpad: .yellow
         }
     }
@@ -82,6 +86,7 @@ enum UtilityItem: String, CaseIterable, Identifiable {
         case .quickPanel: .quickPanel
         case .scratchpad: .scratchpad
         case .cleanURL: .cleanURL
+        case .keyboardSounds: .keyboardSounds
         default: nil
         }
     }
@@ -101,6 +106,7 @@ enum UtilityItem: String, CaseIterable, Identifiable {
         case .windowLayout: WindowLayoutPanel()
         case .uninstaller: UninstallerPanel()
         case .cleanURL: CleanURLPanel()
+        case .keyboardSounds: KeyboardSoundsPanel()
         case .scratchpad: ScratchpadPanel()
         }
     }
