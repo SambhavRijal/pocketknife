@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history, for release notes
 
       - name: Determine version
         id: meta
@@ -176,6 +178,36 @@ jobs:
               Scripts/package-tools.sh "https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}"
           fi
 
+      - name: Write release notes
+        # The version's section of CHANGELOG.md; without one, the commit titles since the last tag.
+        # Pocketknife shows these in its update window, so they're written for people using the app.
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          awk -v version="$VERSION" '
+            /^## / { if (found) exit; found = ($2 == version || $2 == "v" version); next }
+            found { print }
+          ' CHANGELOG.md > release-notes.md || true
+
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            PREVIOUS="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+            {
+              echo "### Changes"
+              if [ -n "$PREVIOUS" ]; then
+                git log --no-merges --format='- %s' "${PREVIOUS}..${TAG}"
+              else
+                git log --no-merges --format='- %s' -n 30 "$TAG"
+              fi
+            } > release-notes.md
+          fi
+
+          PREVIOUS="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          if [ -n "$PREVIOUS" ]; then
+            printf '\n**Full changelog:** https://github.com/%s/compare/%s...%s\n' \
+              "${{ github.repository }}" "$PREVIOUS" "$TAG" >> release-notes.md
+          fi
+          cat release-notes.md
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -188,10 +220,11 @@ jobs:
           for ART in build-store/*.png; do [ -f "$ART" ] && ASSETS+=("$ART"); done
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
           else
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "Pocketknife ${VERSION}" \
-              --generate-notes
+              --notes-file release-notes.md
           fi
 
       - name: Update personal Homebrew tap (if HOMEBREW_TAP_TOKEN is configured)
