@@ -372,7 +372,7 @@ struct MenuSideRail: View {
 
             // The Tool Store, always visible so people find it. A dot until it's first opened,
             // and while tool updates are waiting.
-            RailIconButton(symbol: "bag.fill", help: storeHelp, tint: .blue,
+            RailIconButton(symbol: "bag", help: storeHelp,
                            showsDot: !storeVisited || ToolStore.shared.updateCount > 0) {
                 MenuBarPopover.dismiss()
                 SettingsWindowController.shared.show(pane: .store)
@@ -578,10 +578,9 @@ private struct RailIconButton: View {
                 .overlay(alignment: .topTrailing) {
                     if showsDot {
                         Circle()
-                            .fill(Color.orange)
-                            .frame(width: 7, height: 7)
-                            .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.2))
-                            .offset(x: -6, y: 3)
+                            .fill(Color.accentColor)
+                            .frame(width: 5, height: 5)
+                            .offset(x: -8, y: 5)
                             .accessibilityHidden(true)
                     }
                 }
