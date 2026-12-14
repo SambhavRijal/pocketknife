@@ -1,3 +1,4 @@
+import KeyboardShortcuts
 import SwiftUI
 import PocketknifeKit
 
@@ -21,7 +22,7 @@ final class KeyboardSoundsModule: PocketknifeModule {
 
     var utilities: [UtilityItem] {
         [UtilityItem(id: "keyboardSounds", title: "Keyboard sounds", subtitle: summary, symbol: symbol,
-                     color: color, shortcut: .keyboardSounds, order: 120) {
+                     color: color, shortcut: KeyboardShortcuts.Name.keyboardSounds.rawValue, order: 120) {
             KeyboardSoundsPanel()
         }]
     }

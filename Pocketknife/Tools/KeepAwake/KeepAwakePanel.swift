@@ -104,31 +104,3 @@ struct KeepAwakeContextMenu: View {
         }
     }
 }
-
-struct ChipButtonStyle: ButtonStyle {
-    var isSelected: Bool
-    var isDestructive = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 11, weight: isSelected || isDestructive ? .semibold : .regular))
-            .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .foregroundStyle(foreground)
-            .background(background.opacity(configuration.isPressed ? 0.7 : 1), in: Capsule())
-            .contentShape(Rectangle())
-    }
-
-    private var foreground: Color {
-        if isSelected { return .white }
-        if isDestructive { return .red }
-        return .primary
-    }
-
-    private var background: Color {
-        if isSelected { return Appearance.shared.accentColor }
-        if isDestructive { return .red.opacity(0.14) }
-        return .primary.opacity(0.08)
-    }
-}

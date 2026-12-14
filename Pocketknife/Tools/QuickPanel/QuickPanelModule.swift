@@ -1,3 +1,4 @@
+import KeyboardShortcuts
 import SwiftUI
 import PocketknifeKit
 
@@ -21,7 +22,7 @@ final class QuickPanelModule: PocketknifeModule {
 
     var utilities: [UtilityItem] {
         [UtilityItem(id: "quickPanel", title: "Quick panel", subtitle: summary, symbol: symbol,
-                     color: color, shortcut: .quickPanel, order: 30) {
+                     color: color, shortcut: KeyboardShortcuts.Name.quickPanel.rawValue, order: 30) {
             QuickPanelPanel()
         }]
     }

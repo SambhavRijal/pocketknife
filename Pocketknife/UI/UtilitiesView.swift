@@ -2,44 +2,6 @@ import KeyboardShortcuts
 import SwiftUI
 import PocketknifeKit
 
-/// One row in the Utilities tab, contributed by a module. Opening it shows `panel` in the popover.
-struct UtilityItem: Identifiable, Hashable {
-    /// Stable id, persisted as the open row (e.g. "clipboard").
-    let id: String
-    let title: String
-    let subtitle: String
-    let symbol: String
-    let color: Color
-    /// The global shortcut shown as a chip on the row, if one is set.
-    let shortcut: KeyboardShortcuts.Name?
-    /// Rows are sorted by this across all modules.
-    let order: Double
-    let panel: @MainActor () -> AnyView
-
-    init<Panel: View>(
-        id: String,
-        title: String,
-        subtitle: String,
-        symbol: String,
-        color: Color,
-        shortcut: KeyboardShortcuts.Name? = nil,
-        order: Double = 1000,
-        @ViewBuilder panel: @escaping @MainActor () -> Panel
-    ) {
-        self.id = id
-        self.title = title
-        self.subtitle = subtitle
-        self.symbol = symbol
-        self.color = color
-        self.shortcut = shortcut
-        self.order = order
-        self.panel = { AnyView(panel()) }
-    }
-
-    static func == (lhs: UtilityItem, rhs: UtilityItem) -> Bool { lhs.id == rhs.id }
-    func hash(into hasher: inout Hasher) { hasher.combine(id) }
-}
-
 /// The Utilities tab: a list of rows, each opening its utility's panel with a back button.
 struct UtilitiesView: View {
     @AppStorage("menu.openUtility") private var openRaw = ""
@@ -113,7 +75,7 @@ private struct UtilityRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                if let name = item.shortcut, let shortcut = KeyboardShortcuts.getShortcut(for: name) {
+                if let name = item.shortcut, let shortcut = KeyboardShortcuts.getShortcut(for: KeyboardShortcuts.Name(name)) {
                     Text(shortcut.description)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)

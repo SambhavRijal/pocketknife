@@ -1,7 +1,6 @@
 import AppKit
 import Observation
 import SwiftUI
-import PocketknifeKit
 
 /// Look and feel. Like macOS's own apps and most menu bar apps, Pocketknife has no private
 /// colour themes: accent colour, Liquid Glass and transparency come from System Settings ▸
@@ -9,18 +8,18 @@ import PocketknifeKit
 /// from the system) and how the tools are laid out.
 @Observable
 @MainActor
-final class Appearance {
-    static let shared = Appearance()
+public final class Appearance {
+    public static let shared = Appearance()
 
-    enum Theme: String, CaseIterable, Identifiable {
+    public enum Theme: String, CaseIterable, Identifiable {
         case system
         case light
         case dark
 
-        var id: String { rawValue }
+        public var id: String { rawValue }
 
         /// Same wording as System Settings ▸ Appearance.
-        var title: String {
+        public var title: String {
             switch self {
             case .system: "Auto"
             case .light: "Light"
@@ -29,14 +28,14 @@ final class Appearance {
         }
     }
 
-    enum Layout: String, CaseIterable, Identifiable {
+    public enum Layout: String, CaseIterable, Identifiable {
         case comfortable
         case compact
         case iconsOnly
 
-        var id: String { rawValue }
+        public var id: String { rawValue }
 
-        var title: String {
+        public var title: String {
             switch self {
             case .comfortable: "Comfortable"
             case .compact: "Compact"
@@ -44,7 +43,7 @@ final class Appearance {
             }
         }
 
-        var detail: String {
+        public var detail: String {
             switch self {
             case .comfortable: "One tool per row, with a short description."
             case .compact: "2 tools per row, icon beside the name."
@@ -52,7 +51,7 @@ final class Appearance {
             }
         }
 
-        var columns: Int {
+        public var columns: Int {
             switch self {
             case .comfortable: 1
             case .compact: 2
@@ -60,7 +59,7 @@ final class Appearance {
             }
         }
 
-        var tileHeight: CGFloat {
+        public var tileHeight: CGFloat {
             switch self {
             case .comfortable: 46
             case .compact: 42
@@ -68,27 +67,27 @@ final class Appearance {
             }
         }
 
-        var showsTitles: Bool { self != .iconsOnly }
+        public var showsTitles: Bool { self != .iconsOnly }
     }
 
-    var theme: Theme {
+    public var theme: Theme {
         didSet {
             UserDefaults.standard.set(theme.rawValue, forKey: Keys.theme)
             applyTheme()
         }
     }
 
-    var layout: Layout {
+    public var layout: Layout {
         didSet { UserDefaults.standard.set(layout.rawValue, forKey: Keys.layout) }
     }
 
-    enum DateScript: String, CaseIterable, Identifiable {
+    public enum DateScript: String, CaseIterable, Identifiable {
         case nepali
         case english
 
-        var id: String { rawValue }
+        public var id: String { rawValue }
 
-        var title: String {
+        public var title: String {
             switch self {
             case .nepali: "नेपाली"
             case .english: "English"
@@ -97,19 +96,19 @@ final class Appearance {
     }
 
     /// Shows today's Bikram Sambat date at the top of the menu.
-    var showsNepaliDate: Bool {
+    public var showsNepaliDate: Bool {
         didSet { UserDefaults.standard.set(showsNepaliDate, forKey: Keys.showsNepaliDate) }
     }
 
-    var nepaliDateScript: DateScript {
+    public var nepaliDateScript: DateScript {
         didSet { UserDefaults.standard.set(nepaliDateScript.rawValue, forKey: Keys.nepaliDateScript) }
     }
 
-    static let nepaliDateSizeRange: ClosedRange<Double> = 11...20
-    static let defaultNepaliDateSize: Double = 14
+    public static let nepaliDateSizeRange: ClosedRange<Double> = 11...20
+    public static let defaultNepaliDateSize: Double = 14
 
     /// Point size of the date in the menu header.
-    var nepaliDateSize: Double {
+    public var nepaliDateSize: Double {
         didSet { UserDefaults.standard.set(nepaliDateSize, forKey: Keys.nepaliDateSize) }
     }
 
@@ -122,15 +121,15 @@ final class Appearance {
     }
 
     /// Liquid Glass exists on macOS 26 (Tahoe) and later; older macOS gets the classic flat look.
-    static var supportsGlass: Bool {
+    public static var supportsGlass: Bool {
         if #available(macOS 26.0, *) { return true }
         return false
     }
 
-    var usesGlass: Bool { Self.supportsGlass }
+    public var usesGlass: Bool { Self.supportsGlass }
 
     /// Always the accent colour chosen in System Settings ▸ Appearance.
-    var accentColor: Color { .accentColor }
+    public var accentColor: Color { .accentColor }
 
     private init() {
         let defaults = UserDefaults.standard
@@ -147,7 +146,7 @@ final class Appearance {
     }
 
     /// Forces light or dark for every Pocketknife window (popover, settings, toasts), or follows macOS.
-    func applyTheme() {
+    public func applyTheme() {
         switch theme {
         case .system: NSApp.appearance = nil
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
@@ -155,5 +154,5 @@ final class Appearance {
         }
     }
 
-    static let systemAppearanceSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Appearance-Settings.extension")!
+    public static let systemAppearanceSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Appearance-Settings.extension")!
 }

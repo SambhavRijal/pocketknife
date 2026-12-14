@@ -5,15 +5,14 @@ import CoreGraphics
 import CoreLocation
 import Observation
 import ScreenCaptureKit
-import PocketknifeKit
 
 /// Checks and requests the privacy permissions Pocketknife's tools need.
 @Observable
 @MainActor
-final class Permissions: NSObject {
-    static let shared = Permissions()
+public final class Permissions: NSObject {
+    public static let shared = Permissions()
 
-    private(set) var statuses: [Permission: PermissionStatus] = [:]
+    public private(set) var statuses: [Permission: PermissionStatus] = [:]
 
     private let locationManager = CLLocationManager()
     @ObservationIgnored private var locationContinuation: CheckedContinuation<Void, Never>?
@@ -28,17 +27,17 @@ final class Permissions: NSObject {
         refresh()
     }
 
-    func status(_ permission: Permission) -> PermissionStatus {
+    public func status(_ permission: Permission) -> PermissionStatus {
         statuses[permission] ?? .notDetermined
     }
 
-    func isGranted(_ permission: Permission) -> Bool {
+    public func isGranted(_ permission: Permission) -> Bool {
         status(permission) == .granted
     }
 
     // MARK: - Checking
 
-    func refresh() {
+    public func refresh() {
         var new: [Permission: PermissionStatus] = [:]
         for permission in Permission.allCases {
             new[permission] = currentStatus(permission)
@@ -113,10 +112,10 @@ final class Permissions: NSObject {
 
     /// Shows the system prompt where macOS allows one, otherwise opens the right
     /// pane in System Settings so the user can flip the switch.
-    func request(_ permission: Permission) async {
+    public func request(_ permission: Permission) async {
         // macOS quits and reopens the app after these are switched on; bring Settings back afterwards.
         if permission == .screenRecording || permission == .accessibility {
-            SettingsWindowController.shared.rememberForRelaunch()
+            PocketknifeHost.rememberSettingsForRelaunch()
         }
         switch permission {
         case .screenRecording:
@@ -158,13 +157,13 @@ final class Permissions: NSObject {
         refresh()
     }
 
-    func openSettings(for permission: Permission) {
+    public func openSettings(for permission: Permission) {
         NSWorkspace.shared.open(permission.settingsURL)
     }
 
     /// Call before running a tool. Explains any missing permission in a friendly
     /// alert and offers to grant it. Returns `true` only when everything is granted.
-    func ensure(_ permissions: [Permission], for tool: ToolID) async -> Bool {
+    public func ensure(_ permissions: [Permission], for tool: ToolID) async -> Bool {
         refresh()
         for permission in permissions where !isGranted(permission) {
             // The quick check can be wrong right after granting; try a real capture query first.
@@ -203,7 +202,7 @@ final class Permissions: NSObject {
 }
 
 extension Permissions: CLLocationManagerDelegate {
-    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    public nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
             self.refresh()
             if self.locationManager.authorizationStatus != .notDetermined {

@@ -1,18 +1,17 @@
 import Foundation
 import Observation
-import PocketknifeKit
 
 /// User preferences for tools (enable/disable), persisted in UserDefaults.
 @Observable
 @MainActor
-final class ToolSettings {
-    static let shared = ToolSettings()
+public final class ToolSettings {
+    public static let shared = ToolSettings()
 
     private static let disabledKey = "disabledTools"
     private static let cleaningKey = "cleaningSeconds"
 
     /// How long Clean Keyboard / Clean Screen keep the keyboard locked.
-    var cleaningSeconds: Int {
+    public var cleaningSeconds: Int {
         didSet {
             UserDefaults.standard.set(cleaningSeconds, forKey: Self.cleaningKey)
         }
@@ -30,11 +29,11 @@ final class ToolSettings {
         cleaningSeconds = savedSeconds > 0 ? savedSeconds : 60
     }
 
-    func isEnabled(_ tool: ToolID) -> Bool {
+    public func isEnabled(_ tool: ToolID) -> Bool {
         !disabled.contains(tool.rawValue)
     }
 
-    func setEnabled(_ tool: ToolID, _ enabled: Bool) {
+    public func setEnabled(_ tool: ToolID, _ enabled: Bool) {
         if enabled {
             disabled.remove(tool.rawValue)
         } else {
@@ -42,7 +41,7 @@ final class ToolSettings {
         }
     }
 
-    func enabledTools(in group: ToolGroup) -> [ToolID] {
+    public func enabledTools(in group: ToolGroup) -> [ToolID] {
         ToolID.tools(in: group).filter { isEnabled($0) }
     }
 }

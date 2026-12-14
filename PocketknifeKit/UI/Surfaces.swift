@@ -1,5 +1,4 @@
 import SwiftUI
-import PocketknifeKit
 
 /// The one place that decides how Pocketknife's own surfaces (tiles, cards, toasts) look:
 /// real Liquid Glass on macOS 26+, or the classic flat style on older macOS / "Solid".
@@ -81,7 +80,7 @@ struct PKSurface: ViewModifier {
     }
 }
 
-extension View {
+public extension View {
     /// Pocketknife surface: Liquid Glass when available and enabled, otherwise flat.
     func pkSurface(cornerRadius: CGFloat = 16, tint: Color? = nil, highlighted: Bool = false, floating: Bool = false, panel: Bool = false) -> some View {
         modifier(PKSurface(cornerRadius: cornerRadius, tint: tint, highlighted: highlighted, floating: floating, panel: panel))
@@ -95,16 +94,16 @@ extension View {
 
 /// Groups nearby glass shapes so they render and blend together (GlassEffectContainer on macOS 26+).
 @MainActor
-struct PKGlassGroup<Content: View>: View {
-    var spacing: CGFloat
-    let content: Content
+public struct PKGlassGroup<Content: View>: View {
+    public var spacing: CGFloat
+    public let content: Content
 
-    init(spacing: CGFloat = 8, @ViewBuilder content: () -> Content) {
+    public init(spacing: CGFloat = 8, @ViewBuilder content: () -> Content) {
         self.spacing = spacing
         self.content = content()
     }
 
-    var body: some View {
+    public var body: some View {
         if #available(macOS 26.0, *) {
             if Appearance.shared.usesGlass {
                 GlassEffectContainer(spacing: spacing) { content }

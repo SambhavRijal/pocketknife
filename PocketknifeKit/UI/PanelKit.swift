@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import PocketknifeKit
 
 // Building blocks for the popover's information cards (System, Battery, …):
 // one rounded card split into sections by hairlines, small grey section titles,
@@ -8,11 +7,15 @@ import PocketknifeKit
 // coloured meters and area charts with a dashed scale line.
 
 /// A rounded card holding one or more `PKCardSection`s; put a `PKDivider()` between them.
-struct PKCard<Content: View>: View {
-    @ViewBuilder var content: Content
+public struct PKCard<Content: View>: View {
+    @ViewBuilder public var content: Content
+
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
     @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             content
@@ -24,10 +27,12 @@ struct PKCard<Content: View>: View {
 }
 
 /// Hairline between sections of a `PKCard`.
-struct PKDivider: View {
+public struct PKDivider: View {
+    public init() {}
+
     @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
+    public var body: some View {
         Rectangle()
             .fill(PanelChrome.border(scheme))
             .frame(height: 0.7)
@@ -36,18 +41,18 @@ struct PKDivider: View {
 }
 
 /// One block inside a `PKCard`, with an optional small grey title and trailing accessory.
-struct PKCardSection<Content: View, Accessory: View>: View {
-    var title: String?
-    var accessory: Accessory
-    var content: Content
+public struct PKCardSection<Content: View, Accessory: View>: View {
+    public var title: String?
+    public var accessory: Accessory
+    public var content: Content
 
-    init(_ title: String? = nil, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
+    public init(_ title: String? = nil, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
         self.title = title
         self.accessory = accessory()
         self.content = content()
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
                 HStack {
@@ -65,22 +70,32 @@ struct PKCardSection<Content: View, Accessory: View>: View {
     }
 }
 
-extension PKCardSection where Accessory == EmptyView {
+public extension PKCardSection where Accessory == EmptyView {
     init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
         self.init(title, accessory: { EmptyView() }, content: content)
     }
 }
 
 /// "⚡ System  ···  6.0 W" — coloured icon, title (+ optional subtitle), bold value.
-struct PKStatRow: View {
-    let symbol: String
-    var color: Color = .accentColor
-    let title: String
-    var subtitle: String?
-    let value: String
-    var valueColor: Color = .primary
+public struct PKStatRow: View {
+    public let symbol: String
+    public var color: Color = .accentColor
+    public let title: String
+    public var subtitle: String?
+    public let value: String
+    public var valueColor: Color = .primary
 
-    var body: some View {
+    public init(symbol: String, color: Color = .accentColor, title: String, subtitle: String? = nil,
+                value: String, valueColor: Color = .primary) {
+        self.symbol = symbol
+        self.color = color
+        self.title = title
+        self.subtitle = subtitle
+        self.value = value
+        self.valueColor = valueColor
+    }
+
+    public var body: some View {
         HStack(spacing: 9) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
@@ -107,11 +122,16 @@ struct PKStatRow: View {
 }
 
 /// A plain "Compressed ··· 1.19 GB" line for detail lists.
-struct PKDetailRow: View {
-    let title: String
-    let value: String
+public struct PKDetailRow: View {
+    public let title: String
+    public let value: String
 
-    var body: some View {
+    public init(title: String, value: String) {
+        self.title = title
+        self.value = value
+    }
+
+    public var body: some View {
         HStack {
             Text(title).foregroundStyle(.secondary)
             Spacer()
@@ -122,14 +142,21 @@ struct PKDetailRow: View {
 }
 
 /// A small boxed reading, e.g. "CPU / 49 °C".
-struct PKMiniStat: View {
-    let symbol: String
-    let title: String
-    let value: String
-    var color: Color = .primary
+public struct PKMiniStat: View {
+    public let symbol: String
+    public let title: String
+    public let value: String
+    public var color: Color = .primary
     @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
+    public init(symbol: String, title: String, value: String, color: Color = .primary) {
+        self.symbol = symbol
+        self.title = title
+        self.value = value
+        self.color = color
+    }
+
+    public var body: some View {
         VStack(spacing: 3) {
             Label(title, systemImage: symbol)
                 .font(.system(size: 10))
@@ -155,12 +182,18 @@ struct PKMiniStat: View {
 }
 
 /// A rounded progress bar in a given colour.
-struct PKMeter: View {
-    let fraction: Double
-    var color: Color = .accentColor
-    var height: CGFloat = 6
+public struct PKMeter: View {
+    public let fraction: Double
+    public var color: Color = .accentColor
+    public var height: CGFloat = 6
 
-    var body: some View {
+    public init(fraction: Double, color: Color = .accentColor, height: CGFloat = 6) {
+        self.fraction = fraction
+        self.color = color
+        self.height = height
+    }
+
+    public var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.10))
@@ -177,13 +210,20 @@ struct PKMeter: View {
 }
 
 /// "CPU ━━━━━──── 20%": title, meter, value on one line.
-struct PKMeterRow: View {
-    let title: String
-    let fraction: Double
-    var color: Color = .accentColor
-    var value: String?
+public struct PKMeterRow: View {
+    public let title: String
+    public let fraction: Double
+    public var color: Color = .accentColor
+    public var value: String?
 
-    var body: some View {
+    public init(title: String, fraction: Double, color: Color = .accentColor, value: String? = nil) {
+        self.title = title
+        self.fraction = fraction
+        self.color = color
+        self.value = value
+    }
+
+    public var body: some View {
         HStack(spacing: 10) {
             Text(title)
                 .font(.system(size: 12))
@@ -198,11 +238,16 @@ struct PKMeterRow: View {
 }
 
 /// Coloured capsule label, e.g. "● Normal".
-struct PKBadge: View {
-    let text: String
-    var color: Color = .green
+public struct PKBadge: View {
+    public let text: String
+    public var color: Color = .green
 
-    var body: some View {
+    public init(text: String, color: Color = .green) {
+        self.text = text
+        self.color = color
+    }
+
+    public var body: some View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(text)
@@ -219,20 +264,25 @@ struct PKBadge: View {
 /// of the scale and its label (e.g. "100%").
 ///
 /// `series` can hold one or two lines (download and upload, say); each is drawn in its colour.
-struct PKChart: View {
-    struct Series {
-        var values: [Double]
-        var color: Color
+public struct PKChart: View {
+    public struct Series {
+        public var values: [Double]
+        public var color: Color
+
+        public init(values: [Double], color: Color) {
+            self.values = values
+            self.color = color
+        }
     }
 
-    let series: [Series]
-    let capacity: Int
+    public let series: [Series]
+    public let capacity: Int
     /// The value at the top of the chart. Nil scales to the largest value shown.
-    var maximum: Double?
-    var scaleLabel: ((Double) -> String)?
-    var height: CGFloat = 34
+    public var maximum: Double?
+    public var scaleLabel: ((Double) -> String)?
+    public var height: CGFloat = 34
 
-    init(values: [Double], color: Color, capacity: Int, maximum: Double? = 1, height: CGFloat = 34, scaleLabel: ((Double) -> String)? = { "\(Int(($0 * 100).rounded()))%" }) {
+    public init(values: [Double], color: Color, capacity: Int, maximum: Double? = 1, height: CGFloat = 34, scaleLabel: ((Double) -> String)? = { "\(Int(($0 * 100).rounded()))%" }) {
         self.series = [Series(values: values, color: color)]
         self.capacity = capacity
         self.maximum = maximum
@@ -240,7 +290,7 @@ struct PKChart: View {
         self.scaleLabel = scaleLabel
     }
 
-    init(series: [Series], capacity: Int, maximum: Double? = nil, height: CGFloat = 34, scaleLabel: ((Double) -> String)? = nil) {
+    public init(series: [Series], capacity: Int, maximum: Double? = nil, height: CGFloat = 34, scaleLabel: ((Double) -> String)? = nil) {
         self.series = series
         self.capacity = capacity
         self.maximum = maximum
@@ -254,7 +304,7 @@ struct PKChart: View {
         return Self.niceCeiling(peak)
     }
 
-    var body: some View {
+    public var body: some View {
         let scaleTop = max(top, .ulpOfOne)
         GeometryReader { proxy in
             let size = proxy.size
@@ -312,7 +362,7 @@ struct PKChart: View {
     }
 
     /// Rounds a peak up to 1, 2 or 5 × a power of ten so the scale label reads nicely.
-    static func niceCeiling(_ value: Double) -> Double {
+    public static func niceCeiling(_ value: Double) -> Double {
         guard value > 0 else { return 1 }
         let magnitude = pow(10, floor(log10(value)))
         for step in [1.0, 2.0, 5.0, 10.0] where value <= step * magnitude {
@@ -323,7 +373,7 @@ struct PKChart: View {
 }
 
 /// Ring buffer helper for chart histories.
-extension Array where Element == Double {
+public extension Array where Element == Double {
     mutating func appendCapped(_ value: Double, capacity: Int) {
         append(value)
         if count > capacity { removeFirst(count - capacity) }

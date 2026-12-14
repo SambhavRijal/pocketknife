@@ -1,18 +1,17 @@
 import AppKit
 import SwiftUI
-import PocketknifeKit
 
 /// A small, non-interactive HUD at the top of the screen ("Copied!", previews, etc.).
 @MainActor
-final class Toast {
-    static let shared = Toast()
+public final class Toast {
+    public static let shared = Toast()
 
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
 
     private init() {}
 
-    func show(_ title: String, message: String? = nil, symbol: String = "checkmark.circle.fill", swatch: Color? = nil, duration: TimeInterval = 2.2) {
+    public func show(_ title: String, message: String? = nil, symbol: String = "checkmark.circle.fill", swatch: Color? = nil, duration: TimeInterval = 2.2) {
         let panel = panel ?? makePanel()
         self.panel = panel
 

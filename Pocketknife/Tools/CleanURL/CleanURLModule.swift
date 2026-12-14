@@ -1,3 +1,4 @@
+import KeyboardShortcuts
 import SwiftUI
 import PocketknifeKit
 
@@ -21,7 +22,7 @@ final class CleanURLModule: PocketknifeModule {
 
     var utilities: [UtilityItem] {
         [UtilityItem(id: "cleanURL", title: name, subtitle: summary, symbol: symbol,
-                     color: color, shortcut: .cleanURL, order: 110) {
+                     color: color, shortcut: KeyboardShortcuts.Name.cleanURL.rawValue, order: 110) {
             CleanURLPanel()
         }]
     }

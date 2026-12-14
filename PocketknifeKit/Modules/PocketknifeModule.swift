@@ -1,7 +1,6 @@
 import AppKit
 import Observation
 import SwiftUI
-import PocketknifeKit
 
 /// One feature of Pocketknife: a tile tool, a utility, a background service, or a mix.
 ///
@@ -13,7 +12,7 @@ import PocketknifeKit
 /// Built-in modules are listed in `BuiltInModules`. Installable modules will be loaded from
 /// bundles and registered the same way.
 @MainActor
-protocol PocketknifeModule: AnyObject {
+public protocol PocketknifeModule: AnyObject {
     /// Stable id, also the store id later (e.g. "keyboardSounds"). Never change it once shipped.
     var id: String { get }
     var name: String { get }
@@ -39,7 +38,7 @@ protocol PocketknifeModule: AnyObject {
     func shouldTerminate() -> NSApplication.TerminateReply
 }
 
-extension PocketknifeModule {
+public extension PocketknifeModule {
     var tools: [ToolDescriptor] { [] }
     var utilities: [UtilityItem] { [] }
     var settingsPanes: [SettingsPane] { [] }
@@ -54,17 +53,17 @@ extension PocketknifeModule {
 /// Every module that's loaded, in order. The popover, Settings and Quick Panel read from here.
 @Observable
 @MainActor
-final class ModuleRegistry {
-    static let shared = ModuleRegistry()
+public final class ModuleRegistry {
+    public static let shared = ModuleRegistry()
 
-    private(set) var modules: [any PocketknifeModule] = []
+    public private(set) var modules: [any PocketknifeModule] = []
     @ObservationIgnored private var started = false
 
     private init() {}
 
     /// Adds a module and its tools. Ignored if a module with the same id is already loaded.
     /// Modules registered after launch are started straight away.
-    func register(_ module: any PocketknifeModule) {
+    public func register(_ module: any PocketknifeModule) {
         guard !modules.contains(where: { $0.id == module.id }) else { return }
         modules.append(module)
         for tool in module.tools {
@@ -75,13 +74,7 @@ final class ModuleRegistry {
         }
     }
 
-    func registerBuiltIns() {
-        for module in BuiltInModules.make() {
-            register(module)
-        }
-    }
-
-    func startAll() {
+    public func startAll() {
         guard !started else { return }
         started = true
         for module in modules {
@@ -89,14 +82,14 @@ final class ModuleRegistry {
         }
     }
 
-    func stopAll() {
+    public func stopAll() {
         for module in modules.reversed() {
             module.stop()
         }
     }
 
     /// The first module that wants to finish work before quitting decides the reply.
-    func shouldTerminate() -> NSApplication.TerminateReply {
+    public func shouldTerminate() -> NSApplication.TerminateReply {
         for module in modules {
             let reply = module.shouldTerminate()
             if reply != .terminateNow { return reply }
@@ -104,23 +97,23 @@ final class ModuleRegistry {
         return .terminateNow
     }
 
-    func module(id: String) -> (any PocketknifeModule)? {
+    public func module(id: String) -> (any PocketknifeModule)? {
         modules.first { $0.id == id }
     }
 
-    var utilities: [UtilityItem] {
+    public var utilities: [UtilityItem] {
         modules.flatMap { $0.utilities }.sorted { $0.order < $1.order }
     }
 
-    func utility(id: String) -> UtilityItem? {
+    public func utility(id: String) -> UtilityItem? {
         utilities.first { $0.id == id }
     }
 
-    var settingsPanes: [SettingsPane] {
+    public var settingsPanes: [SettingsPane] {
         modules.flatMap { $0.settingsPanes }.sorted { $0.order < $1.order }
     }
 
-    var quickPanelItems: [QuickPanelItem] {
+    public var quickPanelItems: [QuickPanelItem] {
         modules.flatMap { $0.quickPanelItems }
     }
 }

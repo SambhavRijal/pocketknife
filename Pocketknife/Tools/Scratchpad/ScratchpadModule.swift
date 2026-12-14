@@ -1,3 +1,4 @@
+import KeyboardShortcuts
 import SwiftUI
 import PocketknifeKit
 
@@ -21,7 +22,7 @@ final class ScratchpadModule: PocketknifeModule {
 
     var utilities: [UtilityItem] {
         [UtilityItem(id: "scratchpad", title: name, subtitle: summary, symbol: symbol,
-                     color: color, shortcut: .scratchpad, order: 130) {
+                     color: color, shortcut: KeyboardShortcuts.Name.scratchpad.rawValue, order: 130) {
             ScratchpadPanel()
         }]
     }

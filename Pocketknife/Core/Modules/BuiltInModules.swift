@@ -44,3 +44,11 @@ enum BuiltInModules {
         ]
     }
 }
+
+extension ModuleRegistry {
+    func registerBuiltIns() {
+        for module in BuiltInModules.make() {
+            register(module)
+        }
+    }
+}
