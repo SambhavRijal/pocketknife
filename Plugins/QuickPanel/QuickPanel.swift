@@ -30,7 +30,7 @@ final class QuickPanel {
     /// Where "Edit favourites…" goes. Defaults to the Settings window; point it at the
     /// Quick Panel pane if Settings can open on a specific page.
     static var openSettings: @MainActor () -> Void = {
-        SettingsWindowController.shared.show()
+        PocketknifeHost.openSettings(nil)
     }
 
     private static let favoritesKey = "quickPanel.favorites"

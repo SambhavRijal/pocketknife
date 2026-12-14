@@ -49,6 +49,12 @@ targets:
       - target: KeyboardSoundsPlugin
         link: false
         embed: false
+      - target: RadialMenuPlugin
+        link: false
+        embed: false
+      - target: QuickPanelPlugin
+        link: false
+        embed: false
     settings:
       base:
         PRODUCT_NAME: Pocketknife
@@ -105,6 +111,82 @@ targets:
       base:
         PRODUCT_NAME: KeyboardSounds
         PRODUCT_BUNDLE_IDENTIFIER: com.sambhavrijal.Pocketknife.tool.keyboardSounds
+        WRAPPER_EXTENSION: bundle
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "V363U5VUKS"
+        ENABLE_HARDENED_RUNTIME: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+        SKIP_INSTALL: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        DEAD_CODE_STRIPPING: YES
+
+  RadialMenuPlugin:
+    type: bundle
+    platform: macOS
+    scheme:
+      testTargets: []
+    sources:
+      - path: Plugins/RadialMenu
+        excludes:
+          - "store.json"
+          - "Info.plist"
+    dependencies:
+      - target: PocketknifeKit
+        embed: false
+    info:
+      path: Plugins/RadialMenu/Info.plist
+      properties:
+        CFBundleName: Radial Menu
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSPrincipalClass: PKRadialMenuPlugin
+        PKPluginID: radialMenu
+        PKKitAPI: 1
+    settings:
+      base:
+        PRODUCT_NAME: RadialMenu
+        PRODUCT_BUNDLE_IDENTIFIER: com.sambhavrijal.Pocketknife.tool.radialMenu
+        WRAPPER_EXTENSION: bundle
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "V363U5VUKS"
+        ENABLE_HARDENED_RUNTIME: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+        SKIP_INSTALL: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        DEAD_CODE_STRIPPING: YES
+
+  QuickPanelPlugin:
+    type: bundle
+    platform: macOS
+    scheme:
+      testTargets: []
+    sources:
+      - path: Plugins/QuickPanel
+        excludes:
+          - "store.json"
+          - "Info.plist"
+    dependencies:
+      - target: PocketknifeKit
+        embed: false
+    info:
+      path: Plugins/QuickPanel/Info.plist
+      properties:
+        CFBundleName: Quick Panel
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSPrincipalClass: PKQuickPanelPlugin
+        PKPluginID: quickPanel
+        PKKitAPI: 1
+    settings:
+      base:
+        PRODUCT_NAME: QuickPanel
+        PRODUCT_BUNDLE_IDENTIFIER: com.sambhavrijal.Pocketknife.tool.quickPanel
         WRAPPER_EXTENSION: bundle
         MARKETING_VERSION: 1.0.0
         CURRENT_PROJECT_VERSION: 1

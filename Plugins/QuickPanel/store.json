@@ -1,0 +1,9 @@
+{
+  "id": "quickPanel",
+  "name": "Quick Panel",
+  "summary": "A floating panel of your favourite tools and actions, one shortcut away.",
+  "description": "Press ⌃⌘V (or your own shortcut) anywhere to open a grid of favourites: Pocketknife tools, Scratchpad, Clean Link, Clipboard, New Note and more. Pick with the mouse or the number keys.",
+  "symbol": "square.grid.2x2.fill",
+  "color": "pink",
+  "category": "Productivity"
+}

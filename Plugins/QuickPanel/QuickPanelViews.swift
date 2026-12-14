@@ -129,7 +129,7 @@ struct QuickPanelPanel: View {
                 LazyVGrid(columns: columns, spacing: 6) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         Button {
-                            MenuBarPopover.dismiss()
+                            PocketknifeHost.dismissPopover()
                             quickPanel.run(item)
                         } label: {
                             QuickPanelTile(item: item, number: index + 1, isHighlighted: hoveredID == item.id)
@@ -149,7 +149,7 @@ struct QuickPanelPanel: View {
 
             HStack(spacing: 6) {
                 Button {
-                    MenuBarPopover.dismiss()
+                    PocketknifeHost.dismissPopover()
                     QuickPanel.openSettings()
                 } label: {
                     Label("Edit favourites…", systemImage: "star")
@@ -157,7 +157,7 @@ struct QuickPanelPanel: View {
                 .buttonStyle(ChipButtonStyle(isSelected: false))
 
                 Button {
-                    MenuBarPopover.dismiss()
+                    PocketknifeHost.dismissPopover()
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(150))
                         quickPanel.show()

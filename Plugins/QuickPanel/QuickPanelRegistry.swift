@@ -24,7 +24,7 @@ enum QuickPanelRegistry {
 
     private static func toolItem(_ tool: ToolID) -> QuickPanelItem {
         QuickPanelItem(id: toolItemID(tool), title: tool.title, symbol: tool.symbol, color: tool.tint) {
-            ToolRunner.shared.run(tool, from: .hotkey)
+            PocketknifeHost.runTool(tool, .hotkey)
         }
     }
 }

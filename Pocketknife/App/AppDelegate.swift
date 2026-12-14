@@ -6,13 +6,7 @@ import PocketknifeKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // What the shell offers modules (and PocketknifeKit) instead of its own types.
-        PocketknifeHost.dismissPopover = { MenuBarPopover.dismiss() }
-        PocketknifeHost.openSettings = { SettingsWindowController.shared.show(pane: $0) }
-        PocketknifeHost.rememberSettingsForRelaunch = { SettingsWindowController.shared.rememberForRelaunch() }
-        PocketknifeHost.popoverFrame = { MenuBarPopover.lastFrame }
-        PocketknifeHost.requestTab = { AppState.shared.requestedTab = $0 }
-        PocketknifeHost.isKeyboardLocked = { CleaningSession.shared.isActive || KeyboardLock.shared.isLocked }
-        PocketknifeHost.isScreenRecording = { ScreenRecorder.shared.isRecording }
+        HostServices.install()
 
         // Modules next: the menu bar, hotkeys and Settings all read what they provide.
         ModuleRegistry.shared.registerBuiltIns()

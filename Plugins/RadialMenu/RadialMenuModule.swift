@@ -24,7 +24,7 @@ final class RadialMenuModule: PocketknifeModule {
     func start() {
         RadialMenuController.shared.start()
         if RadialMenuController.shared.slots.contains(where: { $0.kind == .brightness }) {
-            BrightnessController.shared.start() // so a brightness action works straight away
+            _ = PocketknifeHost.displays() // starts brightness control, so the action works straight away
         }
     }
 }

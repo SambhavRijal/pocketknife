@@ -568,7 +568,7 @@ private struct RadialSlotForm: View {
                     Label(mode.title, systemImage: mode.symbol).tag(mode)
                 }
             }
-            if !AppVolumeMixer.isPerAppVolumeSupported {
+            if !PocketknifeHost.isPerAppVolumeSupported() {
                 Label("Per-app volume needs macOS 14.2 or later.", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -578,18 +578,16 @@ private struct RadialSlotForm: View {
 
     /// Connected displays by name, plus the saved one if it's unplugged right now.
     @MainActor private static func displayNames(including saved: String) -> [String] {
-        BrightnessController.shared.start()
-        var names = BrightnessController.shared.displays.map(\.name)
+        var names = PocketknifeHost.displays().map(\.name)
         if !saved.isEmpty && !names.contains(saved) { names.append(saved) }
         return names
     }
 
     /// Apps making sound now, then other open apps, plus the saved one; by bundle ID.
     @MainActor private static func audioAppChoices(including saved: String) -> [RadialAppChoice] {
-        AppVolumeMixer.shared.start()
         var seen = Set<String>()
         var choices: [RadialAppChoice] = []
-        for app in AppVolumeMixer.shared.apps {
+        for app in PocketknifeHost.audioApps() {
             guard let bundleID = app.bundleID, seen.insert(bundleID).inserted else { continue }
             choices.append(RadialAppChoice(id: bundleID, name: app.name))
         }

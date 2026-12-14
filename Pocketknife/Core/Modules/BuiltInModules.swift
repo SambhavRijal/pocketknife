@@ -25,9 +25,7 @@ enum BuiltInModules {
             BatteryHealthModule(),
 
             // Background features and utilities.
-            RadialMenuModule(),
             WindowLayoutModule(),
-            QuickPanelModule(),
             ScratchpadModule(),
             CleanURLModule(),
             ClipboardModule(),

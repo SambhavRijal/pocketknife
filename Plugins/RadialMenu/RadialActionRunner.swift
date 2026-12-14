@@ -11,7 +11,7 @@ enum RadialActionRunner {
                 Toast.shared.show("Tool not found", message: "Edit this slot in Settings ▸ Radial Menu.", symbol: "exclamationmark.triangle.fill")
                 return
             }
-            ToolRunner.shared.run(tool, from: .hotkey)
+            PocketknifeHost.runTool(tool, .hotkey)
 
         case .media:
             postMediaKey(slot.media)
@@ -58,14 +58,13 @@ enum RadialActionRunner {
     private static var levelsBeforeOff: [String: Double] = [:]
 
     private static func changeBrightness(_ slot: RadialSlot) {
-        let controller = BrightnessController.shared
-        controller.start()
-        let display: BrightnessController.Display?
+        let displays = PocketknifeHost.displays()
+        let display: HostDisplay?
         if slot.target.isEmpty {
             let id = displayUnderPointer()
-            display = controller.displays.first { $0.id == id } ?? controller.displays.first
+            display = displays.first { $0.id == id } ?? displays.first
         } else {
-            display = controller.displays.first { $0.name == slot.target }
+            display = displays.first { $0.name == slot.target }
         }
         guard let display else {
             Toast.shared.show(slot.target.isEmpty ? "No display found" : "\(slot.target) isn't connected",
@@ -89,7 +88,7 @@ enum RadialActionRunner {
         case .full: level = 1
         }
 
-        guard controller.setLevel(level, onlyFor: display.id) else {
+        guard PocketknifeHost.setDisplayLevel(level, display.id) else {
             Toast.shared.show("\(display.name) isn't ready yet", message: "Still checking how to dim it. Try again in a moment.",
                               symbol: "hourglass")
             return
@@ -109,28 +108,27 @@ enum RadialActionRunner {
     // MARK: - App volume
 
     private static func changeAppVolume(_ slot: RadialSlot) {
-        guard AppVolumeMixer.isPerAppVolumeSupported else {
+        guard PocketknifeHost.isPerAppVolumeSupported() else {
             Toast.shared.show("Per-app volume needs macOS 14.2", symbol: "exclamationmark.triangle.fill")
             return
         }
-        let mixer = AppVolumeMixer.shared
-        mixer.start()
+        let apps = PocketknifeHost.audioApps()
         let bundleID = slot.target.isEmpty ? NSWorkspace.shared.frontmostApplication?.bundleIdentifier : slot.target
         guard let bundleID, !bundleID.isEmpty else { return missingTarget(slot) }
         // The mixer groups audio by the owning app's bundle ID; fall back to it as the key.
-        let id = mixer.apps.first { $0.bundleID == bundleID || $0.id == bundleID }?.id ?? bundleID
+        let id = apps.first { $0.bundleID == bundleID || $0.id == bundleID }?.id ?? bundleID
         let name = RadialSlot.appName(for: bundleID)
 
         let step: Float = 0.1
-        let current = mixer.volumeSetting(for: id)
+        let current = PocketknifeHost.appVolume(id)
         switch slot.appVolume {
-        case .toggleMute: mixer.toggleMute(id)
-        case .up: mixer.setLevel(current.level + step, for: id)
-        case .down: mixer.setLevel(current.level - step, for: id)
-        case .reset: mixer.reset(id)
+        case .toggleMute: PocketknifeHost.toggleAppMute(id)
+        case .up: PocketknifeHost.setAppVolume(current.level + step, id)
+        case .down: PocketknifeHost.setAppVolume(current.level - step, id)
+        case .reset: PocketknifeHost.resetAppVolume(id)
         }
 
-        let updated = mixer.volumeSetting(for: id)
+        let updated = PocketknifeHost.appVolume(id)
         Toast.shared.show(name,
                           message: updated.isMuted ? "Muted" : "\(Int((updated.level * 100).rounded()))%",
                           symbol: updated.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
