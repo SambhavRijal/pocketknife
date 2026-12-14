@@ -33,8 +33,22 @@ struct StoreTool: Codable, Identifiable, Hashable {
     let url: URL
     /// `Permission` raw values the tool asks for.
     let permissions: [String]?
+    var developer: String? = nil
+    /// Short lines for the detail page's feature list.
+    var features: [String]? = nil
+    /// Notes for this version, shown under "What's New".
+    var whatsNew: String? = nil
+    /// Icon image URL (a squircle-shaped PNG). Without one, the symbol and colour are drawn.
+    var icon: String? = nil
+    /// Screenshot URLs, shown on the detail page.
+    var screenshots: [String]? = nil
+    /// Release date of this version (yyyy-MM-dd).
+    var released: String? = nil
 
     var tint: Color { Self.colors[color.lowercased()] ?? .accentColor }
+    var iconURL: URL? { icon.flatMap(URL.init(string:)) }
+    var screenshotURLs: [URL] { (screenshots ?? []).compactMap(URL.init(string:)) }
+    var developerName: String { developer ?? "Pocketknife" }
     var permissionList: [Permission] { (permissions ?? []).compactMap(Permission.init(rawValue:)) }
     var isCompatible: Bool { kitAPI == PocketknifeKitInfo.apiVersion }
 
@@ -111,6 +125,8 @@ final class ToolStore {
     /// Module ids each tool registered, so Remove can take them out again.
     @ObservationIgnored private var moduleIDs: [String: [String]] = [:]
     @ObservationIgnored private var lastRefresh: Date?
+    /// Listings read from installed bundles' own store.json, for tools the catalog doesn't list.
+    private(set) var bundleListings: [String: StoreTool] = [:]
 
     private init() {
         installed = Self.readInstalled()
@@ -140,8 +156,83 @@ final class ToolStore {
     /// Catalog tools, plus installed tools the catalog doesn't list (installed from a file).
     var listings: [StoreTool] {
         let ids = Set(catalog.map(\.id))
-        let extra = installed.values.map(\.listing).filter { !ids.contains($0.id) }
+        let extra = installed.values
+            .filter { !ids.contains($0.listing.id) }
+            .map { bundleListings[$0.listing.id] ?? $0.listing }
         return catalog + extra.sorted { $0.name < $1.name }
+    }
+
+    func listing(id: String) -> StoreTool? {
+        listings.first { $0.id == id }
+    }
+
+    var categories: [String] {
+        Array(Set(listings.compactMap(\.category))).sorted()
+    }
+
+    /// Where an installed tool's bundle is on disk.
+    func bundleURL(for id: String) -> URL? {
+        installed[id].map { Self.rootURL.appendingPathComponent($0.bundlePath) }
+    }
+
+    /// What an installed tool added to Pocketknife, for its detail page.
+    func contributions(for id: String) -> [(symbol: String, text: String)] {
+        var lines: [(symbol: String, text: String)] = []
+        for moduleID in moduleIDs[id] ?? [] {
+            guard let module = ModuleRegistry.shared.module(id: moduleID) else { continue }
+            for tool in module.tools {
+                lines.append(("square.grid.2x2", "\(tool.title) tile in the \(tool.group.rawValue) tab"))
+            }
+            for item in module.utilities {
+                lines.append(("list.bullet.rectangle", "\(item.title) in the Utilities tab"))
+            }
+            for pane in module.settingsPanes {
+                lines.append(("gearshape", "\(pane.title) page in Settings"))
+            }
+            for item in module.quickPanelItems {
+                lines.append(("rectangle.stack", "\(item.title) action for the Quick Panel"))
+            }
+        }
+        return lines
+    }
+
+    /// Reads the listing a tool ships inside its bundle (`store.json`, `icon.png`, `screenshot-*.png`).
+    nonisolated static func bundledListing(at url: URL) -> StoreTool? {
+        guard let bundle = Bundle(url: url), let info = bundle.infoDictionary,
+              let id = info["PKPluginID"] as? String else { return nil }
+        let version = info["CFBundleShortVersionString"] as? String ?? "0"
+        let kitAPI = info["PKKitAPI"] as? Int ?? 0
+        var listing: [String: Any] = [:]
+        if let file = bundle.url(forResource: "store", withExtension: "json"),
+           let data = try? Data(contentsOf: file),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            listing = object
+        }
+        let screenshots = (bundle.urls(forResourcesWithExtension: "png", subdirectory: nil) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("screenshot") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map(\.absoluteString)
+        return StoreTool(
+            id: id,
+            name: listing["name"] as? String ?? info["CFBundleName"] as? String ?? id,
+            summary: listing["summary"] as? String ?? "",
+            description: listing["description"] as? String,
+            symbol: listing["symbol"] as? String ?? "shippingbox.fill",
+            color: listing["color"] as? String ?? "gray",
+            category: listing["category"] as? String,
+            version: version,
+            kitAPI: kitAPI,
+            size: 0,
+            sha256: "",
+            url: url,
+            permissions: listing["permissions"] as? [String],
+            developer: listing["developer"] as? String,
+            features: listing["features"] as? [String],
+            whatsNew: listing["whatsNew"] as? String,
+            icon: bundle.url(forResource: "icon", withExtension: "png")?.absoluteString,
+            screenshots: screenshots.isEmpty ? nil : screenshots,
+            released: listing["released"] as? String
+        )
     }
 
     var updateCount: Int {
@@ -272,7 +363,7 @@ final class ToolStore {
             }
             let version = info["CFBundleShortVersionString"] as? String ?? "0"
             let name = info["CFBundleName"] as? String ?? id
-            let listing = catalog.first { $0.id == id } ?? StoreTool(
+            let listing = catalog.first { $0.id == id } ?? Self.bundledListing(at: source) ?? StoreTool(
                 id: id, name: name, summary: "Installed from a file", description: nil,
                 symbol: "shippingbox.fill", color: "gray", category: nil, version: version,
                 kitAPI: info["PKKitAPI"] as? Int ?? 0, size: 0, sha256: "", url: url, permissions: nil
@@ -318,6 +409,7 @@ final class ToolStore {
             ModuleRegistry.shared.unregister(id: moduleID)
         }
         moduleIDs[id] = nil
+        bundleListings[id] = nil
         installed[id] = nil
         pendingRelaunch.remove(id)
         errors[id] = nil
@@ -355,6 +447,9 @@ final class ToolStore {
             throw StoreError("The tool bundle has no Pocketknife entry point.")
         }
         loadedEntries[id] = (version, entry)
+        if let listing = Self.bundledListing(at: url) {
+            bundleListings[id] = listing
+        }
         registerModules(from: entry, id: id)
     }
 

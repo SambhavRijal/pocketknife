@@ -185,6 +185,7 @@ jobs:
           ZIP="${{ steps.pkg.outputs.zip }}"
           # The app zip, plus the Tool Store: catalog.json and one zip per tool.
           ASSETS=("$ZIP" build-store/catalog.json build-store/*.zip)
+          for ART in build-store/*.png; do [ -f "$ART" ] && ASSETS+=("$ART"); done
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else

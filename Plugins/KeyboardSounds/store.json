@@ -2,9 +2,23 @@
   "id": "keyboardSounds",
   "name": "Keyboard Sounds",
   "summary": "Mechanical switch sounds on every keystroke, from Holy Pandas to Cherry MX Blues.",
-  "description": "Eleven recorded switch packs with loudness matching, pitch, per-key voicing, typing dynamics, a 4-band EQ, room reverb and a playable test keyboard. Pauses itself during screen recordings, Clean Keyboard and when your Mac is muted. Off until you turn it on.",
+  "description": "Turn your Mac's keyboard into a mechanical one. Keyboard Sounds plays real recordings of eleven switches every time you press and release a key, in any app, with almost no delay.\n\nShape the sound with pitch, a 4-band equalizer and a room reverb, and choose how natural it feels: each key can keep its own voice, fast bursts land lighter, and keys on the left sound from the left. It stays quiet during screen recordings, while Clean Keyboard is running and when your Mac is muted, and it's off until you switch it on.",
   "symbol": "keyboard.fill",
   "color": "orange",
   "category": "Sound",
-  "permissions": ["accessibility"]
+  "developer": "Pocketknife",
+  "permissions": [
+    "accessibility"
+  ],
+  "features": [
+    "11 recorded switch packs, loudness-matched",
+    "Separate press and release sounds",
+    "Pitch from -4 to +4 semitones",
+    "4-band EQ with presets and a draggable curve",
+    "Desk, room and hall reverb",
+    "Per-key voices and typing dynamics",
+    "Stereo position across the keyboard",
+    "Playable test keyboard in Settings"
+  ],
+  "whatsNew": "First release in the Tool Store."
 }

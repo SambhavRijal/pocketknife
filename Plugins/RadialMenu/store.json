@@ -2,9 +2,23 @@
   "id": "radialMenu",
   "name": "Radial Menu",
   "summary": "A ring of actions that opens around your pointer with a shortcut or mouse button.",
-  "description": "Up to eight slots: any Pocketknife tool, media keys, screenshots, apps, files, links, shell commands, display brightness and per-app volume. Open it with a keyboard shortcut or an extra mouse button, then flick toward a slot.",
+  "description": "Hold a shortcut or an extra mouse button and a ring of up to eight actions opens right where your pointer is. Flick toward one and let go.\n\nA slot can run any Pocketknife tool, press a media key, take a screenshot, open an app, file or link, run a shell command, or change a display's brightness or an app's volume.",
   "symbol": "circle.circle.fill",
   "color": "purple",
   "category": "Productivity",
-  "permissions": ["accessibility"]
+  "developer": "Pocketknife",
+  "permissions": [
+    "accessibility"
+  ],
+  "features": [
+    "Up to 8 slots in a ring around the pointer",
+    "Open with a shortcut or a mouse button",
+    "Run any Pocketknife tool",
+    "Media keys and screenshots",
+    "Open apps, files and links",
+    "Run shell commands",
+    "Display brightness per screen",
+    "Per-app volume and mute"
+  ],
+  "whatsNew": "First release in the Tool Store."
 }

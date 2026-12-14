@@ -59,9 +59,27 @@ for DIR in Plugins/*/; do
   SHA="$(shasum -a 256 "$OUT/$ZIP_NAME" | awk '{print $1}')"
   SIZE="$(stat -f%z "$OUT/$ZIP_NAME")"
 
-  python3 - "$DIR/store.json" "$OUT/entries/$ID.json" <<PY
-import json, sys
+  # Optional artwork: Plugins/<Tool>/icon.png and screenshot-*.png become release assets.
+  ART=()
+  if [ -f "$DIR/icon.png" ]; then
+    cp "$DIR/icon.png" "$OUT/$ID-icon.png"; ART+=("icon=$BASE_URL/$ID-icon.png")
+  fi
+  N=0
+  for SHOT in "$DIR"/screenshot-*.png; do
+    [ -f "$SHOT" ] || continue
+    N=$((N + 1)); cp "$SHOT" "$OUT/$ID-screenshot-$N.png"; ART+=("screenshot=$BASE_URL/$ID-screenshot-$N.png")
+  done
+
+  python3 - "$DIR/store.json" "$OUT/entries/$ID.json" "${ART[@]+"${ART[@]}"}" <<PY
+import json, sys, datetime
 entry = json.load(open(sys.argv[1]))
+for art in sys.argv[3:]:
+    kind, url = art.split("=", 1)
+    if kind == "icon":
+        entry["icon"] = url
+    else:
+        entry.setdefault("screenshots", []).append(url)
+entry.setdefault("released", datetime.date.today().isoformat())
 entry.update({
     "id": "$ID",
     "version": "$VERSION",

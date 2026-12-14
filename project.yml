@@ -90,7 +90,6 @@ targets:
       - path: Plugins/KeyboardSounds
         excludes:
           - "Resources/**"
-          - "store.json"
           - "Info.plist"
       - path: Plugins/KeyboardSounds/Resources/KeyboardSounds
         type: folder
@@ -131,7 +130,6 @@ targets:
     sources:
       - path: Plugins/RadialMenu
         excludes:
-          - "store.json"
           - "Info.plist"
     dependencies:
       - target: PocketknifeKit
@@ -169,7 +167,6 @@ targets:
     sources:
       - path: Plugins/QuickPanel
         excludes:
-          - "store.json"
           - "Info.plist"
     dependencies:
       - target: PocketknifeKit

@@ -2,8 +2,17 @@
   "id": "quickPanel",
   "name": "Quick Panel",
   "summary": "A floating panel of your favourite tools and actions, one shortcut away.",
-  "description": "Press ⌃⌘V (or your own shortcut) anywhere to open a grid of favourites: Pocketknife tools, Scratchpad, Clean Link, Clipboard, New Note and more. Pick with the mouse or the number keys.",
+  "description": "Press ⌃⌘V, or a shortcut of your own, anywhere on your Mac to open a small grid of favourites right in front of you. Pick one with the mouse or its number key.\n\nAny Pocketknife tool can be a favourite, along with actions other tools add, such as Scratchpad, Clean Link, Clipboard and New Note.",
   "symbol": "square.grid.2x2.fill",
   "color": "pink",
-  "category": "Productivity"
+  "category": "Productivity",
+  "developer": "Pocketknife",
+  "features": [
+    "Opens anywhere with one shortcut",
+    "Pick favourites with number keys",
+    "Every Pocketknife tool can be a favourite",
+    "Actions from other tools, like New Note",
+    "Reorder favourites in Settings"
+  ],
+  "whatsNew": "First release in the Tool Store."
 }
