@@ -330,6 +330,13 @@ struct MenuSideRail: View {
     /// skips animated layout, so each frame has to be a real state change to grow the window too.
     @State private var statsReveal: CGFloat?
     @State private var revealTask: Task<Void, Never>?
+    @AppStorage("store.visited") private var storeVisited = false
+
+    private var storeHelp: String {
+        let updates = ToolStore.shared.updateCount
+        if updates > 0 { return "Tool Store · \(updates) update\(updates == 1 ? "" : "s")" }
+        return storeVisited ? "Tool Store" : "Tool Store · get more tools"
+    }
 
     var body: some View {
         let toolTabs = tabs.filter { $0.stat == nil }
@@ -362,6 +369,14 @@ struct MenuSideRail: View {
             }
 
             Spacer(minLength: 12)
+
+            // The Tool Store, always visible so people find it. A dot until it's first opened,
+            // and while tool updates are waiting.
+            RailIconButton(symbol: "bag.fill", help: storeHelp, tint: .blue,
+                           showsDot: !storeVisited || ToolStore.shared.updateCount > 0) {
+                MenuBarPopover.dismiss()
+                SettingsWindowController.shared.show(pane: .store)
+            }
 
             RailIconButton(symbol: "gearshape", help: "Settings (⌘,)") {
                 MenuBarPopover.dismiss()
@@ -539,10 +554,14 @@ private struct RailStatsFold: View {
     }
 }
 
-/// Settings and Quit at the foot of the rail.
+/// Tool Store, Settings and Quit at the foot of the rail.
 private struct RailIconButton: View {
     let symbol: String
     let help: String
+    /// Colours the icon (the store's bag); nil = plain grey like Settings and Quit.
+    var tint: Color? = nil
+    /// A small badge dot on the icon's corner.
+    var showsDot = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -553,13 +572,23 @@ private struct RailIconButton: View {
                 .frame(width: 32, height: 28)
                 .background(
                     Circle()
-                        .fill(Color.primary.opacity(hovering ? 0.09 : 0))
+                        .fill((tint ?? Color.primary).opacity(hovering ? (tint == nil ? 0.09 : 0.16) : 0))
                         .frame(width: 28, height: 28)
                 )
+                .overlay(alignment: .topTrailing) {
+                    if showsDot {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 7, height: 7)
+                            .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.2))
+                            .offset(x: -6, y: 3)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(hovering ? Color.primary : Color.secondary)
+        .foregroundStyle(tint.map { hovering ? $0 : $0.opacity(0.85) } ?? (hovering ? Color.primary : Color.secondary))
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)

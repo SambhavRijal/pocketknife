@@ -11,6 +11,7 @@ struct StoreView: View {
     @State private var category: String?
     /// The tool whose detail page is open.
     @State private var selectedID: String?
+    @AppStorage("store.visited") private var storeVisited = false
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All"
@@ -41,6 +42,7 @@ struct StoreView: View {
         .id(selectedID ?? "storefront") // each page starts scrolled to the top
         .pkAccent()
         .task { await store.refreshCatalog(force: false) }
+        .onAppear { storeVisited = true }
     }
 
     private func open(_ tool: StoreTool) {
