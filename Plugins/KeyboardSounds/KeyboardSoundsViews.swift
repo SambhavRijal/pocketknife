@@ -539,8 +539,8 @@ struct KeyboardSoundsPanel: View {
             }
 
             Button {
-                MenuBarPopover.dismiss()
-                SettingsWindowController.shared.show(pane: .keyboardSounds)
+                PocketknifeHost.dismissPopover()
+                PocketknifeHost.openSettings(.keyboardSounds)
             } label: {
                 HStack {
                     Label("Tone, Feel & Test Pad…", systemImage: "slider.horizontal.3")
@@ -593,8 +593,8 @@ struct KeyboardSoundsAudioCard: View {
                     }
                     Spacer(minLength: 4)
                     Button {
-                        MenuBarPopover.dismiss()
-                        SettingsWindowController.shared.show(pane: .keyboardSounds)
+                        PocketknifeHost.dismissPopover()
+                        PocketknifeHost.openSettings(.keyboardSounds)
                     } label: {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 11, weight: .medium))

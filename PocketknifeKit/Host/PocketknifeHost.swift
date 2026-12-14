@@ -14,4 +14,8 @@ public enum PocketknifeHost {
     public static var popoverFrame: () -> NSRect? = { nil }
     /// Switches the popover to a tab by its raw value (e.g. "cpu").
     public static var requestTab: (String) -> Void = { _ in }
+    /// Clean Keyboard / Clean Screen has the keyboard locked right now.
+    public static var isKeyboardLocked: () -> Bool = { false }
+    /// A screen recording is running right now.
+    public static var isScreenRecording: () -> Bool = { false }
 }

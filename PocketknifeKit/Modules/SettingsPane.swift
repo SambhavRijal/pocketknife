@@ -73,6 +73,10 @@ public extension SettingsPane {
         id: "appearance", title: "Appearance",
         subtitle: "Theme, how tools are laid out, Nepali date and weather.",
         symbol: "paintpalette.fill", color: .indigo, section: .app, order: 2)
+    static let store = SettingsPane(
+        id: "store", title: "Tool Store",
+        subtitle: "Browse more tools and add them to Pocketknife.",
+        symbol: "bag.fill", color: .blue, section: .app, order: 3)
     static let tools = SettingsPane(
         id: "tools", title: "Tools & Shortcuts",
         subtitle: "Switch tools on or off and give each one a shortcut.",
@@ -107,7 +111,7 @@ public enum SettingsSection: CaseIterable, Identifiable, Sendable {
     @MainActor
     public var panes: [SettingsPane] {
         let own: [SettingsPane] = switch self {
-        case .app: [.overview, .general, .appearance]
+        case .app: [.overview, .general, .appearance, .store]
         case .tools: [.tools]
         case .utilities: []
         case .privacy: [.permissions]

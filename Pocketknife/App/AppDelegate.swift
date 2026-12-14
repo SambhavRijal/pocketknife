@@ -11,9 +11,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PocketknifeHost.rememberSettingsForRelaunch = { SettingsWindowController.shared.rememberForRelaunch() }
         PocketknifeHost.popoverFrame = { MenuBarPopover.lastFrame }
         PocketknifeHost.requestTab = { AppState.shared.requestedTab = $0 }
+        PocketknifeHost.isKeyboardLocked = { CleaningSession.shared.isActive || KeyboardLock.shared.isLocked }
+        PocketknifeHost.isScreenRecording = { ScreenRecorder.shared.isRecording }
 
         // Modules next: the menu bar, hotkeys and Settings all read what they provide.
         ModuleRegistry.shared.registerBuiltIns()
+        ToolStore.shared.loadInstalled() // tools installed from the Tool Store
 
         MenuBarController.shared.start()  // first on screen, so the main icon sits right of the pins
         Appearance.shared.applyTheme()
@@ -29,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SelfUpdater.shared.checkOnLaunchIfDue()
         MenuBarPins.shared.start()
         SettingsWindowController.shared.restoreAfterRelaunchIfNeeded()
+
+        // Quietly check the store so Settings can badge available tool updates.
+        Task { await ToolStore.shared.refreshCatalog(force: false) }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

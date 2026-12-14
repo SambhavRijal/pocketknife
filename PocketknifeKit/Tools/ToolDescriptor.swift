@@ -66,6 +66,11 @@ public enum ToolCatalog {
         order.append(descriptor.id)
     }
 
+    public static func unregister(_ id: ToolID) {
+        descriptors[id.rawValue] = nil
+        order.removeAll { $0 == id }
+    }
+
     public static func descriptor(for id: ToolID) -> ToolDescriptor? {
         descriptors[id.rawValue]
     }

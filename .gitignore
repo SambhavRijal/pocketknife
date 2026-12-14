@@ -21,3 +21,4 @@ xcuserdata/
 *.p12
 *.key
 signing-password.txt
+build-store/

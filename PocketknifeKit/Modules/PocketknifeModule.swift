@@ -74,6 +74,19 @@ public final class ModuleRegistry {
         }
     }
 
+    /// Stops a module and takes everything it contributed out of the app.
+    /// Its code stays loaded until the app quits; that's fine, nothing calls it any more.
+    public func unregister(id: String) {
+        guard let index = modules.firstIndex(where: { $0.id == id }) else { return }
+        let module = modules.remove(at: index)
+        if started {
+            module.stop()
+        }
+        for tool in module.tools {
+            ToolCatalog.unregister(tool.id)
+        }
+    }
+
     public func startAll() {
         guard !started else { return }
         started = true

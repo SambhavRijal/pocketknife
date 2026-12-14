@@ -50,6 +50,35 @@ struct UtilitiesView: View {
                 }
             }
             .transition(.opacity)
+
+            Button {
+                MenuBarPopover.dismiss()
+                SettingsWindowController.shared.show(pane: .store)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "bag.fill")
+                        .foregroundStyle(.blue)
+                    Text("Get more tools")
+                    Spacer()
+                    if ToolStore.shared.updateCount > 0 {
+                        Text("\(ToolStore.shared.updateCount) update\(ToolStore.shared.updateCount == 1 ? "" : "s")")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.orange))
+                    }
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .panelCard(cornerRadius: 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 }

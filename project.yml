@@ -18,6 +18,9 @@ targets:
     platform: macOS
     sources:
       - path: PocketknifeKit
+    dependencies:
+      # Only linked here, so the app and every tool bundle share one shortcut registry.
+      - package: KeyboardShortcuts
     settings:
       base:
         PRODUCT_NAME: PocketknifeKit
@@ -35,17 +38,17 @@ targets:
   Pocketknife:
     type: application
     platform: macOS
+    scheme:
+      testTargets: []
     sources:
       - path: Pocketknife
-        excludes:
-          - "Resources/KeyboardSounds/**"
-      - path: Pocketknife/Resources/KeyboardSounds
-        type: folder
-        buildPhase: resources
     dependencies:
       - target: PocketknifeKit
         embed: true
-      - package: KeyboardShortcuts
+      # Built alongside the app (not embedded) so Settings ▸ Tool Store can install them in Debug.
+      - target: KeyboardSoundsPlugin
+        link: false
+        embed: false
     settings:
       base:
         PRODUCT_NAME: Pocketknife
@@ -65,5 +68,51 @@ targets:
         # Put your Apple team ID here (Xcode ▸ Settings ▸ Accounts). A stable signature
         # keeps macOS privacy permissions from resetting on every rebuild.
         DEVELOPMENT_TEAM: "V363U5VUKS"
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        DEAD_CODE_STRIPPING: YES
+
+  # ---------------------------------------------------------------------------------------------
+  # Installable tools. Each is a loadable bundle that links PocketknifeKit (not embedded: it uses
+  # the app's copy). Published with Scripts/package-tools.sh; see Plugins/README.md.
+
+  KeyboardSoundsPlugin:
+    type: bundle
+    platform: macOS
+    scheme:
+      testTargets: []
+    sources:
+      - path: Plugins/KeyboardSounds
+        excludes:
+          - "Resources/**"
+          - "store.json"
+          - "Info.plist"
+      - path: Plugins/KeyboardSounds/Resources/KeyboardSounds
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: PocketknifeKit
+        embed: false
+    info:
+      path: Plugins/KeyboardSounds/Info.plist
+      properties:
+        CFBundleName: Keyboard Sounds
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSPrincipalClass: PKKeyboardSoundsPlugin
+        PKPluginID: keyboardSounds
+        PKKitAPI: 1
+    settings:
+      base:
+        PRODUCT_NAME: KeyboardSounds
+        PRODUCT_BUNDLE_IDENTIFIER: com.sambhavrijal.Pocketknife.tool.keyboardSounds
+        WRAPPER_EXTENSION: bundle
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "V363U5VUKS"
+        ENABLE_HARDENED_RUNTIME: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+        SKIP_INSTALL: YES
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         DEAD_CODE_STRIPPING: YES

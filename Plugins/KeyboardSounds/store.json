@@ -1,0 +1,10 @@
+{
+  "id": "keyboardSounds",
+  "name": "Keyboard Sounds",
+  "summary": "Mechanical switch sounds on every keystroke, from Holy Pandas to Cherry MX Blues.",
+  "description": "Eleven recorded switch packs with loudness matching, pitch, per-key voicing, typing dynamics, a 4-band EQ, room reverb and a playable test keyboard. Pauses itself during screen recordings, Clean Keyboard and when your Mac is muted. Off until you turn it on.",
+  "symbol": "keyboard.fill",
+  "color": "orange",
+  "category": "Sound",
+  "permissions": ["accessibility"]
+}

@@ -1,0 +1,50 @@
+# Installable tools
+
+Tools in this folder aren't built into Pocketknife. Each one is a loadable `.bundle` that people
+install from **Settings ▸ Tool Store**, which downloads it, checks it, and loads it while the app
+is running.
+
+## How a tool is put together
+
+```
+Plugins/<Tool>/
+  <Tool>Plugin.swift     entry point: @objc(PK<Tool>Plugin) class conforming to PocketknifePluginEntry
+  <Tool>Module.swift     a PocketknifeModule: its tiles, Utilities row, Settings page, Quick Panel actions
+  …                      the tool's own code
+  Resources/             files copied into the bundle (load them with Bundle(for: <Tool>Plugin.self))
+  store.json             how the Tool Store lists it (name, summary, symbol, colour, category, permissions)
+```
+
+A tool only imports **PocketknifeKit** (which also brings KeyboardShortcuts). It never names the
+app's own types; for things like closing the popover or opening Settings it uses `PocketknifeHost`.
+
+## Adding a tool
+
+1. Create `Plugins/<Tool>/` with the files above (copy `Plugins/KeyboardSounds` as a template).
+2. Add a `<Tool>Plugin` bundle target to `project.yml`, copying `KeyboardSoundsPlugin`: change
+   the paths, `PRODUCT_NAME`, bundle id, `NSPrincipalClass` and `PKPluginID`.
+   Also add it to the app's dependencies (`link: false`, `embed: false`) so ⌘B builds it.
+3. `xcodegen generate`, build, then in a **Debug** run open Settings ▸ Tool Store ▸
+   *Local builds* ▸ **Install This Build**.
+
+## Publishing
+
+Pushing a version tag runs the release workflow, which builds every tool with
+`Scripts/package-tools.sh`, signs it with the same certificate as the app, and attaches
+`catalog.json` plus one zip per tool to the GitHub Release. The app reads the catalog from
+`releases/latest/download/catalog.json`.
+
+To publish a new version of a tool, raise its `MARKETING_VERSION` in `project.yml`; installed
+copies show **Update** in the store.
+
+If a change to PocketknifeKit would break already-built tools, raise
+`PocketknifeKitInfo.apiVersion` (and `PKKitAPI` in every tool target). Older apps then show
+those tools as needing a Pocketknife update instead of loading them.
+
+## Testing a catalog locally
+
+```sh
+Scripts/package-tools.sh "file://$PWD/build-store"
+defaults write com.sambhavrijal.Pocketknife store.catalogURL "file://$PWD/build-store/catalog.json"
+# undo: defaults delete com.sambhavrijal.Pocketknife store.catalogURL
+```

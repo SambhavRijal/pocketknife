@@ -39,6 +39,7 @@ private struct SettingsSidebar: View {
     @Binding var query: String
     private let permissions = Permissions.shared
     private let updater = SelfUpdater.shared
+    private let store = ToolStore.shared
 
     var body: some View {
         let missing = Permission.allCases.filter { permissions.status($0) != .granted }.count
@@ -81,7 +82,7 @@ private struct SettingsSidebar: View {
                                 }
                                 ForEach(panes) { pane in
                                     SidebarRow(pane: pane, isSelected: selection == pane,
-                                               badge: pane == .permissions ? missing : 0) { choose(pane) }
+                                               badge: pane == .permissions ? missing : (pane == .store ? store.updateCount : 0)) { choose(pane) }
                                 }
                             }
                         }
@@ -220,6 +221,7 @@ private struct SettingsPage: View {
                     case .general: GeneralSettingsView()
                     case .appearance: AppearanceSettingsView()
                     case .tools: ToolsSettingsView()
+                    case .store: StoreView()
                     case .permissions: PermissionsSettingsView()
                     case .about: AboutSettingsView()
                     default: EmptyView()

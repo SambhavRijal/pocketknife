@@ -33,7 +33,6 @@ enum BuiltInModules {
             ClipboardModule(),
             StickyNotesModule(),
             ScrollReverserModule(),
-            KeyboardSoundsModule(),
             ScreenshotsModule(),
             ScreenRecordingModule(),
             AppUpdatesModule(),

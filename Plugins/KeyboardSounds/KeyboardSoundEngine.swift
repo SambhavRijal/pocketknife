@@ -475,8 +475,8 @@ final class KeyboardSoundEngine {
     }
 
     private func refreshCachedPauseState() {
-        let cleaning = CleaningSession.shared.isActive || KeyboardLock.shared.isLocked
-        let recording = pauseDuringRecording && ScreenRecorder.shared.isRecording
+        let cleaning = PocketknifeHost.isKeyboardLocked()
+        let recording = pauseDuringRecording && PocketknifeHost.isScreenRecording()
         var muted = false
         var bluetooth = false
         if let device = Self.defaultOutputDevice() {
@@ -836,7 +836,7 @@ private final class SoundBank: @unchecked Sendable {
 
     /// Decodes a WAV from the bundle to mono Float at `sampleRate`.
     private static func decode(named name: String, subdir: String, sampleRate: Double) -> [Float]? {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "wav", subdirectory: subdir),
+        guard let url = Bundle(for: KeyboardSoundsPlugin.self).url(forResource: name, withExtension: "wav", subdirectory: subdir),
               let file = try? AVAudioFile(forReading: url),
               let targetFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {
             return nil

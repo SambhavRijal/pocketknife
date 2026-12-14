@@ -110,6 +110,11 @@ jobs:
           echo "Designated requirement (what macOS remembers permissions by):"
           codesign -d -r- "$APP" 2>&1 | tail -1
 
+          # Tool bundles for the in-app Tool Store, signed with the same certificate as the app.
+          SIGN_IDENTITY="$IDENTITY" KEYCHAIN="$KEYCHAIN" \
+          XCODEBUILD_ARGS='CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-' \
+            Scripts/package-tools.sh "https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}"
+
           security delete-keychain "$KEYCHAIN"
 
       - name: Package archive & compute SHA256
@@ -164,6 +169,13 @@ jobs:
           end
           EOF
 
+      - name: Package Tool Store bundles (ad-hoc builds)
+        run: |
+          if [ ! -f build-store/catalog.json ]; then
+            XCODEBUILD_ARGS='CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-' \
+              Scripts/package-tools.sh "https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}"
+          fi
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -171,10 +183,12 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           VERSION="${{ steps.meta.outputs.version }}"
           ZIP="${{ steps.pkg.outputs.zip }}"
+          # The app zip, plus the Tool Store: catalog.json and one zip per tool.
+          ASSETS=("$ZIP" build-store/catalog.json build-store/*.zip)
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ZIP" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" "$ZIP" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "Pocketknife ${VERSION}" \
               --generate-notes
           fi
