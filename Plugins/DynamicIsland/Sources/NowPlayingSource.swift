@@ -30,7 +30,7 @@ struct NowPlayingTrack: Equatable {
 /// Since macOS 15.4 apps can't read the system's Now Playing information directly. Two ways in:
 /// 1. **mediaremote-adapter** (preferred, every app incl. browsers): a small framework run through
 ///    `/usr/bin/perl`, which macOS still allows. Put `mediaremote-adapter.pl` and
-///    `MediaRemoteAdapter.framework` in `Resources/MediaRemoteAdapter/`
+///    `MediaRemoteAdapter.framework` in `Resources/Island/MediaRemoteAdapter/`
 ///    (`Scripts/fetch-mediaremote-adapter.sh` does it). One long-lived process streams changes;
 ///    nothing polls.
 /// 2. **Music and Spotify only**, when the adapter isn't bundled: their distributed
@@ -89,7 +89,7 @@ final class NowPlayingSource: IslandSource {
 
     static func adapterPaths() -> (script: URL, framework: URL)? {
         let bundle = Bundle(for: NowPlayingSource.self)
-        guard let folder = bundle.resourceURL?.appendingPathComponent("MediaRemoteAdapter") else { return nil }
+        guard let folder = bundle.resourceURL?.appendingPathComponent("Island/MediaRemoteAdapter") else { return nil }
         let script = folder.appendingPathComponent("mediaremote-adapter.pl")
         let framework = folder.appendingPathComponent("MediaRemoteAdapter.framework")
         let fm = FileManager.default

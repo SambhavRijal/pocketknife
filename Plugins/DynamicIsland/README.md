@@ -42,11 +42,10 @@ Music and Spotify. For every app (browsers too), run:
 ```sh
 brew install cmake
 Scripts/fetch-mediaremote-adapter.sh
-xcodegen generate
 ```
 
-This bundles [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) in
-`Resources/MediaRemoteAdapter/`.
+This puts [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) in
+`Resources/Island/MediaRemoteAdapter/`, which ships with the bundle on the next build.
 
 ## Needs from the app
 

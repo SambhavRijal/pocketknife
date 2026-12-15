@@ -210,14 +210,11 @@ targets:
           - "Resources/**"
           - "Info.plist"
           - "README.md"
+      # Everything in here ships in the bundle, including the optional MediaRemoteAdapter/
+      # folder that Scripts/fetch-mediaremote-adapter.sh adds for Now Playing from every app.
       - path: Plugins/DynamicIsland/Resources/Island
         type: folder
         buildPhase: resources
-      # Optional: Scripts/fetch-mediaremote-adapter.sh puts it here for Now Playing from every app.
-      - path: Plugins/DynamicIsland/Resources/MediaRemoteAdapter
-        type: folder
-        buildPhase: resources
-        optional: true
     dependencies:
       - target: PocketknifeKit
         embed: false

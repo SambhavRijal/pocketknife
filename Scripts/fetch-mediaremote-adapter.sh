@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds ungive/mediaremote-adapter and copies it into the Dynamic Island tool, so Now Playing
 # works with every app (browsers too), not just Music and Spotify. Run on a Mac with Xcode's
-# command-line tools and CMake (brew install cmake), then `xcodegen generate`.
+# command-line tools and CMake (brew install cmake), then rebuild the tool.
 #
 #   Scripts/fetch-mediaremote-adapter.sh [git-ref]
 #
@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REF="${1:-master}"
-DEST="Plugins/DynamicIsland/Resources/MediaRemoteAdapter"
+DEST="Plugins/DynamicIsland/Resources/Island/MediaRemoteAdapter"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -26,4 +26,4 @@ mkdir -p "$DEST"
 cp -R "$FRAMEWORK" "$DEST/"
 cp "$SCRIPT" "$DEST/"
 cp "$WORK/src/LICENSE" "$DEST/LICENSE" 2>/dev/null || true
-echo "Copied to $DEST. Now run: xcodegen generate"
+echo "Copied to $DEST. Rebuild the Dynamic Island tool to include it."
