@@ -55,6 +55,9 @@ targets:
       - target: QuickPanelPlugin
         link: false
         embed: false
+      - target: DynamicIslandPlugin
+        link: false
+        embed: false
     settings:
       base:
         PRODUCT_NAME: Pocketknife
@@ -184,6 +187,59 @@ targets:
       base:
         PRODUCT_NAME: QuickPanel
         PRODUCT_BUNDLE_IDENTIFIER: com.sambhavrijal.Pocketknife.tool.quickPanel
+        WRAPPER_EXTENSION: bundle
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "V363U5VUKS"
+        ENABLE_HARDENED_RUNTIME: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+        SKIP_INSTALL: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        DEAD_CODE_STRIPPING: YES
+
+  DynamicIslandPlugin:
+    type: bundle
+    platform: macOS
+    scheme:
+      testTargets: []
+    sources:
+      - path: Plugins/DynamicIsland
+        excludes:
+          - "Resources/**"
+          - "Info.plist"
+          - "README.md"
+      - path: Plugins/DynamicIsland/Resources/Island
+        type: folder
+        buildPhase: resources
+      # Optional: Scripts/fetch-mediaremote-adapter.sh puts it here for Now Playing from every app.
+      - path: Plugins/DynamicIsland/Resources/MediaRemoteAdapter
+        type: folder
+        buildPhase: resources
+        optional: true
+    dependencies:
+      - target: PocketknifeKit
+        embed: false
+      - sdk: IOBluetooth.framework
+      - sdk: EventKit.framework
+      - sdk: CoreMediaIO.framework
+      - sdk: CoreAudio.framework
+      - sdk: IOKit.framework
+      - sdk: QuickLookThumbnailing.framework
+    info:
+      path: Plugins/DynamicIsland/Info.plist
+      properties:
+        CFBundleName: Dynamic Island
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSPrincipalClass: PKDynamicIslandPlugin
+        PKPluginID: dynamicIsland
+        PKKitAPI: 1
+    settings:
+      base:
+        PRODUCT_NAME: DynamicIsland
+        PRODUCT_BUNDLE_IDENTIFIER: com.sambhavrijal.Pocketknife.tool.dynamicIsland
         WRAPPER_EXTENSION: bundle
         MARKETING_VERSION: 1.0.0
         CURRENT_PROJECT_VERSION: 1

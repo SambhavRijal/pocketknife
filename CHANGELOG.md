@@ -3,6 +3,16 @@
 Each section becomes the GitHub release notes for its version, which Pocketknife shows in its
 update window. Write for people using the app. Headings (`###`) and `- ` bullets are rendered.
 
+## 0.3.0
+
+### New in the Tool Store: Dynamic Island
+- Turns the notch into a live island: Now Playing with artwork, waveform and controls; island-style volume and brightness (external monitors too); charging and low battery; AirPods connecting with their battery; timers and Pomodoro; microphone and camera dots; a heads-up before meetings with a Join button; downloads; and a shelf you can drop files on.
+- Every feature can be switched off, tuned and reordered in Settings ▸ Dynamic Island, with presets, a live preview and Try It buttons. Anything switched off isn't running at all.
+- On Macs without a notch and on external displays it's a floating pill. It stays out of screenshots and screen sharing unless you want it there.
+
+### Improvements
+- Pocketknife can now ask for Bluetooth and Calendar access, which the Dynamic Island uses for AirPods battery and meeting reminders.
+
 ## 0.2.0
 
 ### New: Tool Store

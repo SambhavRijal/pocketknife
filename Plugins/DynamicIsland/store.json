@@ -1,0 +1,26 @@
+{
+  "id": "dynamicIsland",
+  "name": "Dynamic Island",
+  "summary": "Turns the notch into a live island for music, timers, charging, meetings, files and more.",
+  "description": "The notch becomes a black island that grows when something is happening and goes back to looking like the notch when nothing is. Hover or click to open it.\n\nIt shows what's playing with artwork, a waveform and controls; volume and brightness (external monitors too); charging and low battery; AirPods connecting with each bud's battery; timers and Pomodoro; a dot when the microphone or camera is in use; a heads-up before meetings with a Join button; downloads; and a shelf you can drop files on and drag them out of later, or AirDrop.\n\nEvery feature can be switched off, tuned and rearranged, and a feature that's off isn't running at all. On Macs without a notch, and on external displays, it's a floating pill. It never shows in screenshots or screen sharing unless you want it to.",
+  "symbol": "capsule.fill",
+  "color": "indigo",
+  "category": "Productivity",
+  "developer": "Pocketknife",
+  "permissions": [
+    "accessibility"
+  ],
+  "features": [
+    "Now Playing with artwork, waveform, scrubbing and output picker",
+    "Island-style volume and brightness, external monitors included",
+    "Charging, low battery and AirPods battery",
+    "Timers, stopwatch and Pomodoro",
+    "Meeting heads-up with a Join button",
+    "File shelf with AirDrop",
+    "Microphone and camera in-use dots",
+    "Messages from scripts, Shortcuts and Claude Code",
+    "Every feature can be switched off, tuned and reordered",
+    "Uses no CPU while nothing is live"
+  ],
+  "whatsNew": "First release in the Tool Store."
+}

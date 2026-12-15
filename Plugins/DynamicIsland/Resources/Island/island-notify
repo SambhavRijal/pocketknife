@@ -1,0 +1,44 @@
+#!/bin/sh
+# Puts a message in Pocketknife's Dynamic Island.
+#
+#   island-notify --title "Claude Code" --message "Needs your approval" [--symbol sparkles]
+#                 [--color purple] [--app com.example.app] [--seconds 8] [--sticky] [--open URL] [--id ID]
+#
+# Claude Code hook example (~/.claude/settings.json):
+#   "hooks": { "Notification": [ { "hooks": [ { "type": "command",
+#      "command": "/path/to/island-notify --title 'Claude Code' --message 'Needs your input' --symbol sparkles --sticky --id claude" } ] } ],
+#              "Stop": [ { "hooks": [ { "type": "command",
+#      "command": "/path/to/island-notify --title 'Claude Code' --message 'Finished' --symbol checkmark.circle.fill --color green --id claude" } ] } ] }
+set -e
+INBOX="$HOME/Library/Application Support/Pocketknife/Island/Inbox"
+TITLE="" MESSAGE="" SYMBOL="" COLOR="" APP="" SECS="" STICKY="false" OPEN="" ID=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --title) TITLE="$2"; shift 2 ;;
+    --message) MESSAGE="$2"; shift 2 ;;
+    --symbol) SYMBOL="$2"; shift 2 ;;
+    --color) COLOR="$2"; shift 2 ;;
+    --app) APP="$2"; shift 2 ;;
+    --seconds) SECS="$2"; shift 2 ;;
+    --sticky) STICKY="true"; shift ;;
+    --open) OPEN="$2"; shift 2 ;;
+    --id) ID="$2"; shift 2 ;;
+    *) [ -z "$TITLE" ] && TITLE="$1" || MESSAGE="$1"; shift ;;
+  esac
+done
+[ -n "$TITLE" ] || { echo "usage: island-notify --title TEXT [--message TEXT] ..." >&2; exit 64; }
+esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' '; }
+mkdir -p "$INBOX"
+TMP="$INBOX/.$$.tmp"
+{
+  printf '{"title":"%s","sticky":%s' "$(esc "$TITLE")" "$STICKY"
+  [ -n "$MESSAGE" ] && printf ',"message":"%s"' "$(esc "$MESSAGE")"
+  [ -n "$SYMBOL" ] && printf ',"symbol":"%s"' "$(esc "$SYMBOL")"
+  [ -n "$COLOR" ] && printf ',"color":"%s"' "$(esc "$COLOR")"
+  [ -n "$APP" ] && printf ',"app":"%s"' "$(esc "$APP")"
+  [ -n "$SECS" ] && printf ',"seconds":%s' "$SECS"
+  [ -n "$OPEN" ] && printf ',"open":"%s"' "$(esc "$OPEN")"
+  [ -n "$ID" ] && printf ',"id":"%s"' "$(esc "$ID")"
+  printf '}\n'
+} > "$TMP"
+mv "$TMP" "$INBOX/$(date +%s)-$$.json"

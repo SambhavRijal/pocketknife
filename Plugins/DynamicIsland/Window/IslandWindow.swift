@@ -1,0 +1,128 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// The borderless panel the island is drawn in. It's wider and taller than the island so the
+/// shape can grow inside it without the window ever being resized while animating. Its empty
+/// parts are fully transparent, and macOS passes clicks on transparent pixels through to
+/// whatever is below (we never set `ignoresMouseEvents`, which would turn that off).
+final class IslandPanel: NSPanel {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: true)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        isMovable = false
+        hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Hosting view that takes the first click and reports trackpad swipes.
+final class IslandHostingView<Content: View>: NSHostingView<Content> {
+    var onScroll: ((NSEvent) -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func scrollWheel(with event: NSEvent) {
+        if let onScroll { onScroll(event) } else { super.scrollWheel(with: event) }
+    }
+}
+
+/// What the island on one display needs to draw itself.
+@Observable
+@MainActor
+final class IslandDisplayModel {
+    let displayID: CGDirectDisplayID
+    var geometry: NotchGeometry
+    var style: IslandStyle
+    var isFullScreen = false
+
+    init(displayID: CGDirectDisplayID, geometry: NotchGeometry, style: IslandStyle) {
+        self.displayID = displayID
+        self.geometry = geometry
+        self.style = style
+    }
+}
+
+/// One island window on one display.
+@MainActor
+final class IslandWindowController {
+    /// The panel's size: room for the widest open island, its bubbles and its shadow.
+    static let panelSize = CGSize(width: 760, height: 420)
+
+    let model: IslandDisplayModel
+    private let panel = IslandPanel()
+    private var swipeAccumulator = CGSize.zero
+
+    var displayID: CGDirectDisplayID { model.displayID }
+
+    init(screen: NSScreen, style: IslandStyle) {
+        model = IslandDisplayModel(displayID: screen.displayID, geometry: .of(screen), style: style)
+        let host = IslandHostingView(rootView: IslandRootView(display: model))
+        host.onScroll = { [weak self] event in
+            MainActor.assumeIsolated { self?.handleScroll(event) }
+        }
+        panel.contentView = host
+        applySharing()
+        layout()
+        panel.orderFrontRegardless()
+    }
+
+    func update(screen: NSScreen, style: IslandStyle) {
+        let geometry = NotchGeometry.of(screen)
+        if model.geometry != geometry { model.geometry = geometry }
+        if model.style != style { model.style = style }
+        applySharing()
+        layout()
+        panel.orderFrontRegardless()
+    }
+
+    func applySharing() {
+        panel.sharingType = IslandSettings.shared.config.hideFromCapture ? .none : .readOnly
+    }
+
+    private func layout() {
+        let frame = model.geometry.screenFrame
+        let size = Self.panelSize
+        let origin = CGPoint(x: (frame.midX - size.width / 2).rounded(), y: frame.maxY - size.height)
+        panel.setFrame(CGRect(origin: origin, size: size), display: false)
+    }
+
+    func close() {
+        panel.orderOut(nil)
+        panel.contentView = nil
+    }
+
+    /// Trackpad swipes over the island: up dismisses, sideways switches the main activity.
+    private func handleScroll(_ event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas else { return }
+        let config = IslandSettings.shared.config
+        switch event.phase {
+        case .began:
+            swipeAccumulator = .zero
+        case .changed:
+            swipeAccumulator.width += event.scrollingDeltaX
+            swipeAccumulator.height += event.scrollingDeltaY
+        case .ended:
+            let dx = swipeAccumulator.width, dy = swipeAccumulator.height
+            // Any clear vertical swipe dismisses (natural scrolling flips the sign, so either way).
+            if abs(dy) > abs(dx), abs(dy) > 30, config.swipeToDismiss {
+                IslandCenter.shared.dismissCurrent()
+            } else if abs(dx) > 40, config.swipeToSwitch {
+                IslandCenter.shared.cyclePrimary(dx < 0 ? 1 : -1)
+            }
+            swipeAccumulator = .zero
+        default:
+            break
+        }
+    }
+}

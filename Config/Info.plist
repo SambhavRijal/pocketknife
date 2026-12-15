@@ -48,5 +48,9 @@
 	<string>Pocketknife shows your recent screenshots if you've set macOS to save them in Downloads, and the cleaner lists old downloads for you to review.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Pocketknife records your microphone only while a screen recording with "Microphone" switched on is running.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>The Dynamic Island tool shows your AirPods and other Bluetooth devices, with their battery, when they connect.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>The Dynamic Island tool shows a heads-up before your next meeting, with a Join button. Your calendar never leaves this Mac.</string>
 </dict>
 </plist>

@@ -1,0 +1,524 @@
+import AppKit
+import PocketknifeKit
+import QuickLookThumbnailing
+import SwiftUI
+
+/// The open island: a row of panel tabs beside the camera, then the chosen panel.
+struct IslandExpandedView: View {
+    let topInset: CGFloat
+    let scale: CGFloat
+
+    private var center: IslandCenter { .shared }
+    private var settings: IslandSettings { .shared }
+
+    var body: some View {
+        let panels = availablePanels
+        let selected = currentPanel(in: panels)
+
+        VStack(alignment: .leading, spacing: 10) {
+            header(panels, selected)
+                .frame(height: max(24, topInset))
+            Group {
+                switch selected {
+                case .nowPlaying: NowPlayingPanel()
+                case .timers: TimersPanel()
+                case .shelf: ShelfPanel()
+                case .calendar: CalendarPanel()
+                case .activities: ActivitiesPanel()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .id(selected)
+            .transition(.opacity)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var availablePanels: [ExpandedPanel] {
+        let panels = settings.config.visiblePanels.filter { panel in
+            switch panel {
+            case .nowPlaying: settings.isOn(.nowPlaying) && NowPlayingSource.shared.track != nil
+            case .timers: settings.isOn(.timer)
+            case .shelf: settings.isOn(.shelf)
+            case .calendar: settings.isOn(.calendar) && CalendarSource.shared.status == .running
+            case .activities: true
+            }
+        }
+        return panels.isEmpty ? [.activities] : panels
+    }
+
+    private func currentPanel(in panels: [ExpandedPanel]) -> ExpandedPanel {
+        if let chosen = center.selectedPanel, panels.contains(chosen) { return chosen }
+        if let preferred = settings.config.defaultPanel, panels.contains(preferred) { return preferred }
+        let fromActivity: ExpandedPanel? = switch center.primary?.kind {
+        case .nowPlaying: .nowPlaying
+        case .timer: .timers
+        case .shelf: .shelf
+        case .calendar: .calendar
+        case nil: nil
+        default: .activities
+        }
+        if let fromActivity, panels.contains(fromActivity) { return fromActivity }
+        return panels.first ?? .activities
+    }
+
+    private func header(_ panels: [ExpandedPanel], _ selected: ExpandedPanel) -> some View {
+        HStack(spacing: 4) {
+            if panels.count > 1 {
+                ForEach(panels) { panel in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) { center.selectedPanel = panel }
+                    } label: {
+                        Image(systemName: panel.symbol)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .frame(width: 26, height: 22)
+                            .background(Capsule().fill(Color.white.opacity(panel == selected ? 0.18 : 0)))
+                            .foregroundStyle(.white.opacity(panel == selected ? 1 : 0.55))
+                    }
+                    .buttonStyle(.plain)
+                    .help(panel.title)
+                    .accessibilityLabel(panel.title)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                center.collapse()
+                PocketknifeHost.openSettings(.dynamicIsland)
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 24, height: 22)
+            }
+            .buttonStyle(.plain)
+            .help("Dynamic Island settings")
+        }
+    }
+}
+
+// MARK: - Shared bits
+
+struct IslandChip: View {
+    let title: String
+    var symbol: String?
+    var prominent = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let symbol { Image(systemName: symbol) }
+                Text(title)
+            }
+            .font(.system(size: 11.5, weight: .semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(prominent ? Color.accentColor : Color.white.opacity(0.13)))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct IslandIconButton: View {
+    let symbol: String
+    var size: CGFloat = 15
+    var help: String = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .frame(width: size + 16, height: size + 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+func formatClock(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+    let total = Int(seconds.rounded(.down))
+    let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+}
+
+// MARK: - Now Playing
+
+struct NowPlayingPanel: View {
+    private var source: NowPlayingSource { .shared }
+    private var options: NowPlayingOptions { IslandSettings.shared.config.nowPlaying }
+    @State private var dragPosition: Double?
+
+    var body: some View {
+        if let track = source.track {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    artwork(track)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title.isEmpty ? "Not Playing" : track.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                        Text([track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " — "))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .lineLimit(1)
+                        if options.lyrics {
+                            TimelineView(.animation(minimumInterval: 0.5, paused: !track.isPlaying)) { context in
+                                if let line = LyricsSource.shared.line(at: track.position(at: context.date)) {
+                                    Text(line)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(track.tint)
+                                        .lineLimit(1)
+                                        .transition(.opacity)
+                                        .id(line)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if options.waveform != .off {
+                        WaveformView(color: NSColor(options.waveform == .tinted ? track.tint : .white),
+                                     isPlaying: track.isPlaying)
+                            .frame(width: 22, height: 18)
+                    }
+                }
+
+                if options.scrubber, track.duration > 0 {
+                    scrubber(track)
+                }
+
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    if options.skipButtons {
+                        IslandIconButton(symbol: "gobackward.15", help: "Back 15 seconds") { source.skip(by: -15) }
+                    }
+                    IslandIconButton(symbol: "backward.fill", help: "Previous") { source.previous() }
+                    IslandIconButton(symbol: track.isPlaying ? "pause.fill" : "play.fill", size: 22,
+                                     help: track.isPlaying ? "Pause" : "Play") { source.playPause() }
+                        .contentTransition(.symbolEffect(.replace))
+                    IslandIconButton(symbol: "forward.fill", help: "Next") { source.next() }
+                    if options.skipButtons {
+                        IslandIconButton(symbol: "goforward.15", help: "Forward 15 seconds") { source.skip(by: 15) }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .overlay(alignment: .trailing) {
+                    if options.outputPicker { outputMenu }
+                }
+            }
+        } else {
+            Text("Nothing is playing")
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.6))
+        }
+    }
+
+    @ViewBuilder
+    private func artwork(_ track: NowPlayingTrack) -> some View {
+        Group {
+            if options.showArtwork, let image = track.artwork {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else if let bundleID = track.bundleID {
+                Image(nsImage: AppIconCache.icon(for: bundleID)).resizable().padding(6)
+            } else {
+                Image(systemName: "music.note").font(.system(size: 24)).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(0.1))
+            }
+        }
+        .frame(width: 58, height: 58)
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
+            if options.showArtwork, track.artwork != nil, let bundleID = track.bundleID {
+                Image(nsImage: AppIconCache.icon(for: bundleID))
+                    .resizable()
+                    .frame(width: 18, height: 18)
+                    .offset(x: 4, y: 4)
+            }
+        }
+    }
+
+    private func scrubber(_ track: NowPlayingTrack) -> some View {
+        TimelineView(.animation(minimumInterval: 0.5, paused: !track.isPlaying || dragPosition != nil)) { context in
+            let position = dragPosition ?? track.position(at: context.date)
+            let fraction = track.duration > 0 ? min(1, max(0, position / track.duration)) : 0
+            VStack(spacing: 4) {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.2))
+                        Capsule().fill(Color.white.opacity(0.85))
+                            .frame(width: proxy.size.width * fraction)
+                    }
+                    .frame(height: dragPosition == nil ? 4 : 7)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let f = min(1, max(0, value.location.x / max(proxy.size.width, 1)))
+                            dragPosition = f * track.duration
+                        }
+                        .onEnded { _ in
+                            if let target = dragPosition { source.seek(to: target) }
+                            dragPosition = nil
+                        })
+                }
+                .frame(height: 10)
+                HStack {
+                    Text(formatClock(position))
+                    Spacer()
+                    Text("-" + formatClock(max(0, track.duration - position)))
+                }
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.5))
+            }
+        }
+    }
+
+    private var outputMenu: some View {
+        Menu {
+            ForEach(AudioHUDSource.outputDevices(), id: \.id) { device in
+                Button {
+                    AudioHUDSource.setDefaultOutput(device.id)
+                } label: {
+                    if device.isDefault {
+                        Label(device.name, systemImage: "checkmark")
+                    } else {
+                        Text(device.name)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "airplayaudio")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Sound output")
+    }
+}
+
+// MARK: - Timers
+
+struct TimersPanel: View {
+    private var source: TimerSource { .shared }
+    private var options: TimerOptions { IslandSettings.shared.config.timer }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if source.timers.isEmpty {
+                Text("No timers running")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            ForEach(source.timers) { timer in
+                HStack(spacing: 10) {
+                    Image(systemName: timer.symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(timer.color)
+                        .frame(width: 22)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(timer.label).font(.system(size: 12)).foregroundStyle(.white.opacity(0.65))
+                        timerText(timer).font(.system(size: 20, weight: .semibold).monospacedDigit())
+                    }
+                    Spacer()
+                    if timer.mode != .stopwatch {
+                        IslandIconButton(symbol: timer.isPaused ? "play.fill" : "pause.fill",
+                                         help: timer.isPaused ? "Resume" : "Pause") {
+                            timer.isPaused ? source.resume(timer.id) : source.pause(timer.id)
+                        }
+                    }
+                    IslandIconButton(symbol: "xmark", size: 12, help: "Stop") { source.cancel(timer.id) }
+                }
+            }
+            HStack(spacing: 6) {
+                ForEach(options.presets, id: \.self) { minutes in
+                    IslandChip(title: "\(minutes)m") { source.startCountdown(minutes: Double(minutes)) }
+                }
+                IslandChip(title: "Pomodoro", symbol: "leaf.fill") { source.startPomodoro() }
+                IslandChip(title: "Stopwatch", symbol: "stopwatch") { source.startStopwatch() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func timerText(_ timer: IslandTimer) -> some View {
+        switch timer.mode {
+        case .stopwatch:
+            if let start = timer.startDate { Text(start, style: .timer) }
+        default:
+            if let end = timer.endDate, !timer.isPaused {
+                Text(timerInterval: Date()...max(end, Date()), countsDown: true)
+            } else {
+                Text(formatClock(timer.pausedRemaining ?? timer.duration))
+            }
+        }
+    }
+}
+
+// MARK: - Shelf
+
+struct ShelfPanel: View {
+    private var store: ShelfStore { .shared }
+    private var options: ShelfOptions { IslandSettings.shared.config.shelf }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if store.items.isEmpty {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.25), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    .frame(height: 76)
+                    .overlay(
+                        VStack(spacing: 4) {
+                            Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 18))
+                            Text("Drop files here to keep them for later").font(.system(size: 11.5))
+                        }
+                        .foregroundStyle(.white.opacity(0.6))
+                    )
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(store.items) { item in
+                            ShelfItemView(item: item)
+                        }
+                    }
+                }
+                HStack(spacing: 6) {
+                    if options.airDrop {
+                        IslandChip(title: "AirDrop", symbol: "square.and.arrow.up") { store.airDrop(store.items) }
+                    }
+                    IslandChip(title: "Clear", symbol: "trash") { store.clear() }
+                    Spacer()
+                    Text("\(store.items.count) item\(store.items.count == 1 ? "" : "s") · drag out to use")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+            }
+        }
+    }
+}
+
+struct ShelfItemView: View {
+    let item: ShelfItem
+    @State private var thumbnail: NSImage?
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: item.url.path))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 52, height: 52)
+            Text(item.url.lastPathComponent)
+                .font(.system(size: 10))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 70)
+        }
+        .padding(5)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(hovering ? 0.12 : 0.05)))
+        .overlay(alignment: .topTrailing) {
+            if hovering {
+                Button { ShelfStore.shared.remove(item) } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+                .buttonStyle(.plain)
+                .offset(x: 3, y: -3)
+            }
+        }
+        .onHover { hovering = $0 }
+        .onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
+        .contextMenu {
+            Button("Open") { NSWorkspace.shared.open(item.url) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+            Button("AirDrop") { ShelfStore.shared.airDrop([item]) }
+            Divider()
+            Button("Remove from Shelf") { ShelfStore.shared.remove(item) }
+        }
+        .task(id: item.url) {
+            let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: 52, height: 52),
+                                                       scale: NSScreen.main?.backingScaleFactor ?? 2,
+                                                       representationTypes: .thumbnail)
+            if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                thumbnail = rep.nsImage
+            }
+        }
+    }
+}
+
+// MARK: - Calendar
+
+struct CalendarPanel: View {
+    private var source: CalendarSource { .shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let events = Array(source.upcoming.prefix(3))
+            if events.isEmpty {
+                Text("Nothing else today")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            ForEach(events, id: \.id) { event in
+                HStack(spacing: 10) {
+                    Capsule().fill(event.color).frame(width: 4, height: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(event.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Text(event.timeText).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+                    }
+                    Spacer()
+                    if let link = event.joinURL {
+                        IslandChip(title: "Join", symbol: "video.fill", prominent: true) {
+                            NSWorkspace.shared.open(link)
+                            IslandCenter.shared.collapse()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Activities
+
+struct ActivitiesPanel: View {
+    private var center: IslandCenter { .shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let items = center.listed
+            if items.isEmpty {
+                Text("Nothing live right now")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            ForEach(items) { activity in
+                HStack(spacing: 10) {
+                    GlyphView(glyph: activity.leading)
+                        .frame(width: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(activity.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                        if let subtitle = activity.subtitle {
+                            Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    ForEach(activity.actions) { action in
+                        IslandChip(title: action.title, symbol: action.symbol, prominent: action.isProminent) {
+                            action.run()
+                        }
+                    }
+                    IslandIconButton(symbol: "xmark", size: 10, help: "Dismiss") { center.end(id: activity.id) }
+                }
+            }
+        }
+    }
+}
