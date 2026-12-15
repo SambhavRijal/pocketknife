@@ -3,6 +3,11 @@
 Each section becomes the GitHub release notes for its version, which Pocketknife shows in its
 update window. Write for people using the app. Headings (`###`) and `- ` bullets are rendered.
 
+## 0.3.1
+
+### Fixes
+- Checking for updates no longer fails with "GitHub returned HTTP 403" when GitHub is limiting requests from your network. Pocketknife now reads the latest release from GitHub's regular pages instead.
+
 ## 0.3.0
 
 ### New in the Tool Store: Dynamic Island

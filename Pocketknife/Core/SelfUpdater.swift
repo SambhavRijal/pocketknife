@@ -412,6 +412,11 @@ final class SelfUpdater {
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 404 { return nil }
+            // 403/429: GitHub's API allows 60 unauthenticated requests an hour per network.
+            // The regular release pages have no such limit, so read the release from those.
+            if http.statusCode == 403 || http.statusCode == 429 {
+                return try await fetchLatestReleaseWithoutAPI(repo: repo, userAgentVersion: userAgentVersion)
+            }
             guard (200..<300).contains(http.statusCode) else {
                 throw UpdaterError.message("GitHub returned HTTP \(http.statusCode).")
             }
@@ -453,5 +458,56 @@ final class SelfUpdater {
             downloadURL: downloadURL,
             assetSize: assetSize
         )
+    }
+
+    /// Finds the latest release without GitHub's API: `releases/latest` redirects to the
+    /// latest tag's page, the app zip has a fixed name, and the notes are that version's
+    /// section of CHANGELOG.md (the same text the release workflow publishes).
+    nonisolated private static func fetchLatestReleaseWithoutAPI(repo: String, userAgentVersion: String) async throws -> Release? {
+        guard let latestURL = URL(string: "https://github.com/\(repo)/releases/latest") else { return nil }
+        var request = URLRequest(url: latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "HEAD"
+        request.setValue("Pocketknife/\(userAgentVersion)", forHTTPHeaderField: "User-Agent")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let finalURL = response.url, finalURL.pathComponents.contains("tag"),
+              let tag = finalURL.pathComponents.last, tag != "latest" else {
+            if (response as? HTTPURLResponse)?.statusCode == 404 { return nil }
+            throw UpdaterError.message("GitHub is limiting update checks right now. Try again in a little while.")
+        }
+        let version = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
+
+        var notes = "No release notes were included for this release."
+        if let changelogURL = URL(string: "https://raw.githubusercontent.com/\(repo)/\(tag)/CHANGELOG.md"),
+           let (data, changelogResponse) = try? await URLSession.shared.data(from: changelogURL),
+           (changelogResponse as? HTTPURLResponse)?.statusCode == 200 {
+            let section = changelogSection(String(decoding: data, as: UTF8.self), version: version)
+            if !section.isEmpty { notes = section }
+        }
+
+        return Release(
+            version: version,
+            tagName: tag,
+            title: "Pocketknife \(version)",
+            notes: notes,
+            publishedAt: nil,
+            pageURL: finalURL,
+            downloadURL: URL(string: "https://github.com/\(repo)/releases/download/\(tag)/Pocketknife-\(version).zip"),
+            assetSize: nil
+        )
+    }
+
+    /// The text under `## <version>` in a changelog, up to the next `## ` heading.
+    nonisolated private static func changelogSection(_ changelog: String, version: String) -> String {
+        var lines: [Substring] = []
+        var inside = false
+        for line in changelog.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("## ") {
+                if inside { break }
+                inside = line.dropFirst(3).trimmingCharacters(in: .whitespaces) == version
+                continue
+            }
+            if inside { lines.append(line) }
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
