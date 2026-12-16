@@ -175,6 +175,11 @@ final class IslandController {
         }
     }
 
+    /// Whether the island is drawn on this display.
+    func hasWindow(on displayID: CGDirectDisplayID) -> Bool {
+        windows[displayID] != nil
+    }
+
     private func scheduleRebuild(after delay: Double = 0.25) {
         rebuildTask?.cancel()
         rebuildTask = Task { [weak self] in

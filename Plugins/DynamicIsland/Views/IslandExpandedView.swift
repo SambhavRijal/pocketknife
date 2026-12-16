@@ -15,7 +15,7 @@ struct IslandExpandedView: View {
         let panels = availablePanels
         let selected = currentPanel(in: panels)
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             header(panels, selected)
                 .frame(height: max(24, topInset))
             Group {
@@ -25,14 +25,15 @@ struct IslandExpandedView: View {
                 case .shelf: ShelfPanel()
                 case .calendar: CalendarPanel()
                 case .activities: ActivitiesPanel()
+                case .claude: ClaudePanel()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .id(selected)
             .transition(.opacity)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 18)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
     }
@@ -44,7 +45,7 @@ struct IslandExpandedView: View {
             case .timers: settings.isOn(.timer)
             case .shelf: settings.isOn(.shelf)
             case .calendar: settings.isOn(.calendar) && CalendarSource.shared.status == .running
-            case .activities: true
+            case .activities, .claude: true
             }
         }
         return panels.isEmpty ? [.activities] : panels
@@ -112,10 +113,12 @@ struct IslandChip: View {
             HStack(spacing: 4) {
                 if let symbol { Image(systemName: symbol) }
                 Text(title)
+                    .lineLimit(1)
             }
-            .font(.system(size: 11.5, weight: .semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .font(.system(size: 12, weight: .semibold))
+            .fixedSize()
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
             .background(Capsule().fill(prominent ? Color.accentColor : Color.white.opacity(0.13)))
             .foregroundStyle(.white)
         }
@@ -313,43 +316,75 @@ struct TimersPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if source.timers.isEmpty {
-                Text("No timers running")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.55))
-            }
             ForEach(source.timers) { timer in
-                HStack(spacing: 10) {
-                    Image(systemName: timer.symbol)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(timer.color)
-                        .frame(width: 22)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(timer.label).font(.system(size: 12)).foregroundStyle(.white.opacity(0.65))
-                        timerText(timer).font(.system(size: 20, weight: .semibold).monospacedDigit())
-                    }
-                    Spacer()
-                    if timer.mode != .stopwatch {
-                        IslandIconButton(symbol: timer.isPaused ? "play.fill" : "pause.fill",
-                                         help: timer.isPaused ? "Resume" : "Pause") {
-                            timer.isPaused ? source.resume(timer.id) : source.pause(timer.id)
+                TimerCard(timer: timer)
+            }
+
+            // The two modes get real tiles, so their names have room and never wrap.
+            HStack(spacing: 8) {
+                TimerModeTile(title: "Pomodoro", detail: "\(Int(options.pomodoroWork)) min focus",
+                              symbol: "leaf.fill", tint: .red) { source.startPomodoro() }
+                TimerModeTile(title: "Stopwatch", detail: "Count up",
+                              symbol: "stopwatch.fill", tint: .orange) { source.startStopwatch() }
+            }
+
+            // Presets scroll sideways instead of being squeezed into one line.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(options.presets, id: \.self) { minutes in
+                        IslandChip(title: "\(minutes) min", symbol: "timer") {
+                            source.startCountdown(minutes: Double(minutes))
                         }
                     }
-                    IslandIconButton(symbol: "xmark", size: 12, help: "Stop") { source.cancel(timer.id) }
                 }
-            }
-            HStack(spacing: 6) {
-                ForEach(options.presets, id: \.self) { minutes in
-                    IslandChip(title: "\(minutes)m") { source.startCountdown(minutes: Double(minutes)) }
-                }
-                IslandChip(title: "Pomodoro", symbol: "leaf.fill") { source.startPomodoro() }
-                IslandChip(title: "Stopwatch", symbol: "stopwatch") { source.startStopwatch() }
             }
         }
     }
+}
+
+/// One running timer: big numbers, its progress, and round controls.
+struct TimerCard: View {
+    let timer: IslandTimer
+    private var source: TimerSource { .shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Image(systemName: timer.symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(timer.color)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(timer.color.opacity(0.18)))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(timer.isPaused ? "\(timer.label) · Paused" : timer.label)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1)
+                    timerText
+                        .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(timer.isPaused ? Color.white.opacity(0.55) : Color.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 8)
+                if timer.mode != .stopwatch {
+                    roundButton(timer.isPaused ? "play.fill" : "pause.fill", tint: timer.color,
+                                help: timer.isPaused ? "Resume" : "Pause") {
+                        timer.isPaused ? source.resume(timer.id) : source.pause(timer.id)
+                    }
+                }
+                roundButton("xmark", tint: .white, help: "Stop") { source.cancel(timer.id) }
+            }
+            if timer.mode != .stopwatch, timer.duration > 0 {
+                progress
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.07)))
+    }
 
     @ViewBuilder
-    private func timerText(_ timer: IslandTimer) -> some View {
+    private var timerText: some View {
         switch timer.mode {
         case .stopwatch:
             if let start = timer.startDate { Text(start, style: .timer) }
@@ -361,6 +396,77 @@ struct TimersPanel: View {
             }
         }
     }
+
+    /// Redraws once a second, and only while the island is open.
+    private var progress: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let remaining = timer.endDate.map { max(0, $0.timeIntervalSince(context.date)) }
+                ?? timer.pausedRemaining ?? timer.duration
+            let done = timer.duration > 0 ? min(1, max(0, 1 - remaining / timer.duration)) : 0
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(timer.color).frame(width: max(4, proxy.size.width * done))
+                }
+            }
+            .frame(height: 4)
+            .animation(.linear(duration: 1), value: done)
+        }
+    }
+
+    private func roundButton(_ symbol: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(tint.opacity(0.18)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// A big button that starts Pomodoro or the stopwatch.
+struct TimerModeTile: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    let tint: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(tint.opacity(0.18)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(hovering ? 0.13 : 0.08)))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
 }
 
 // MARK: - Shelf
@@ -371,7 +477,9 @@ struct ShelfPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if store.items.isEmpty {
+            if store.isDraggingFiles {
+                DropZone(hasItems: !store.items.isEmpty)
+            } else if store.items.isEmpty {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.25), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                     .frame(height: 76)
@@ -402,6 +510,36 @@ struct ShelfPanel: View {
                 }
             }
         }
+    }
+}
+
+/// Shown while files are dragged anywhere on screen: the island has opened to catch them.
+struct DropZone: View {
+    let hasItems: Bool
+    @State private var pulse = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(Color.accentColor.opacity(pulse ? 0.95 : 0.5),
+                          style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.accentColor.opacity(pulse ? 0.16 : 0.08)))
+            .frame(height: 104)
+            .overlay(
+                VStack(spacing: 6) {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .symbolEffect(.bounce, value: pulse)
+                    Text("Drop to keep it on the Shelf")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(hasItems ? "Adds to what's already there" : "Drag it back out whenever you need it")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            )
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
+            }
     }
 }
 

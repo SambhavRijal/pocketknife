@@ -29,7 +29,7 @@ enum IslandGlyph: Equatable {
         case .none: 0
         case .bar: 64
         case .text(let string, _): min(96, max(26, CGFloat(string.count) * 7.2))
-        case .countdown, .stopwatch: 46
+        case .countdown, .stopwatch: 54
         case .battery: 52
         default: 26
         }

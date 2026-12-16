@@ -249,7 +249,7 @@ enum FullScreenRule: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ExpandedPanel: String, Codable, CaseIterable, Identifiable {
-    case nowPlaying, timers, shelf, calendar, activities
+    case nowPlaying, timers, shelf, calendar, activities, claude
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -258,6 +258,7 @@ enum ExpandedPanel: String, Codable, CaseIterable, Identifiable {
         case .shelf: "Shelf"
         case .calendar: "Calendar"
         case .activities: "Activities"
+        case .claude: "Ask Claude"
         }
     }
     var symbol: String {
@@ -267,6 +268,7 @@ enum ExpandedPanel: String, Codable, CaseIterable, Identifiable {
         case .shelf: "tray.full"
         case .calendar: "calendar"
         case .activities: "list.bullet"
+        case .claude: "sparkle"
         }
     }
 }

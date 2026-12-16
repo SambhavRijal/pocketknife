@@ -20,6 +20,12 @@ final class ShelfStore: IslandSource {
     let name = "File shelf"
     private(set) var status: SourceStatus = .off
     private(set) var items: [ShelfItem] = []
+    /// True while files are being dragged anywhere on screen; the island opens as a drop zone.
+    private(set) var isDraggingFiles = false
+
+    @ObservationIgnored private var dragMonitors: [Any] = []
+    @ObservationIgnored private var dragChangeCount = 0
+    @ObservationIgnored private var openedForDrag = false
 
     private static let key = "island.shelf"
 
@@ -35,10 +41,12 @@ final class ShelfStore: IslandSource {
             prune()
         }
         publish()
+        startDragWatch()
     }
 
     func stop() {
         guard status != .off else { return }
+        stopDragWatch()
         save()
         items = []
         status = .off
@@ -82,6 +90,63 @@ final class ShelfStore: IslandSource {
     func airDrop(_ items: [ShelfItem]) {
         guard !items.isEmpty, let service = NSSharingService(named: .sendViaAirDrop) else { return }
         service.perform(withItems: items.map(\.url))
+    }
+
+    // MARK: - Drag anywhere
+
+    /// Watches for a file drag starting anywhere (Finder, Desktop, a browser download) and opens
+    /// the island as a drop zone on the display under the pointer. Event monitors are pushed by
+    /// the system; the drag pasteboard is only read when its change count moves.
+    private func startDragWatch() {
+        guard dragMonitors.isEmpty else { return }
+        let down = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { _ in
+            MainActor.assumeIsolated { ShelfStore.shared.dragChangeCount = NSPasteboard(name: .drag).changeCount }
+        }
+        let dragged = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { _ in
+            MainActor.assumeIsolated { ShelfStore.shared.dragMoved() }
+        }
+        let up = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
+            MainActor.assumeIsolated { ShelfStore.shared.dragEnded() }
+        }
+        dragMonitors = [down, dragged, up].compactMap { $0 }
+    }
+
+    private func stopDragWatch() {
+        for monitor in dragMonitors { NSEvent.removeMonitor(monitor) }
+        dragMonitors = []
+        isDraggingFiles = false
+        openedForDrag = false
+    }
+
+    private func dragMoved() {
+        guard !isDraggingFiles else { return }
+        let board = NSPasteboard(name: .drag)
+        guard board.changeCount != dragChangeCount else { return }
+        dragChangeCount = board.changeCount
+        guard board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else { return }
+        isDraggingFiles = true
+        let center = IslandCenter.shared
+        openedForDrag = !center.isExpanded
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) }
+        center.expand(on: screen.flatMap { IslandController.shared.hasWindow(on: $0.displayID) ? $0.displayID : nil },
+                      panel: .shelf)
+    }
+
+    private func dragEnded() {
+        guard isDraggingFiles else { return }
+        let countBefore = items.count
+        let shouldClose = openedForDrag
+        openedForDrag = false
+        // Give a drop on the island a moment to land before deciding.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            let shelf = ShelfStore.shared
+            shelf.isDraggingFiles = false
+            if shouldClose, shelf.items.count == countBefore {
+                IslandCenter.shared.collapse()
+            }
+        }
     }
 
     private func prune() {

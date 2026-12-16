@@ -1,0 +1,103 @@
+name: Publish Tool Store updates
+
+# A push to main that changes a tool rebuilds the tools and puts the new catalog.json and zips
+# on the latest GitHub Release, which is where every installed Pocketknife already looks
+# (releases/latest/download/catalog.json). No app release needed: a changed tool gets a higher
+# version automatically (Scripts/package-tools.sh), so its "Update" shows up in the Tool Store.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Plugins/**"
+      - "Scripts/package-tools.sh"
+      - ".github/workflows/tools.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Never write the same release's catalog from two runs at once (shared with release.yml).
+concurrency:
+  group: tool-store
+  cancel-in-progress: false
+
+jobs:
+  publish-tools:
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tool versions count commits
+
+      - name: Find the latest release
+        id: rel
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="$(gh release view --json tagName --jq .tagName)"
+          echo "Latest release: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          # Tools load against the PocketknifeKit inside the released app. If Kit changed since
+          # that release, tools built from main could fail to load there: ship an app release
+          # (push a v* tag) instead, which publishes the tools along with it.
+          if ! git diff --quiet "$TAG" HEAD -- PocketknifeKit; then
+            echo "::warning::PocketknifeKit changed since $TAG, so tools are only published with the next app release (push a v* tag)."
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install XcodeGen
+        if: steps.rel.outputs.skip != '1'
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Build, sign and package the tools
+        if: steps.rel.outputs.skip != '1'
+        env:
+          SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: |
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.rel.outputs.tag }}"
+          ARGS='CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-'
+
+          # Release builds of the app only load tools signed with its own certificate.
+          if [ -z "$SIGNING_P12" ]; then
+            echo "::error::MACOS_SIGNING_P12 is not set; unsigned tools wouldn't load in the released app."
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/pocketknife-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KEYCHAIN" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security find-certificate -c "Pocketknife Release Signing" -p "$KEYCHAIN" > "$RUNNER_TEMP/signing.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k /Library/Keychains/System.keychain "$RUNNER_TEMP/signing.pem" || true
+          IDENTITY="$(security find-certificate -c "Pocketknife Release Signing" -Z "$KEYCHAIN" | awk '/SHA-1 hash:/ {print $3; exit}')"
+          [ -n "$IDENTITY" ] || { echo "::error::The signing certificate wasn't found in the imported .p12."; exit 1; }
+
+          xcodegen generate
+          SIGN_IDENTITY="$IDENTITY" KEYCHAIN="$KEYCHAIN" XCODEBUILD_ARGS="$ARGS" \
+            Scripts/package-tools.sh "$BASE_URL"
+          security delete-keychain "$KEYCHAIN"
+
+          echo "### Tool Store catalog on ${{ steps.rel.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"
+          python3 -c 'import json; [print("- %s %s" % (t["name"], t["version"])) for t in json.load(open("build-store/catalog.json"))["tools"]]' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload to the latest release
+        if: steps.rel.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Zips first, catalog last, so the catalog never points at a zip that isn't there yet.
+          ASSETS=(build-store/*.zip)
+          for ART in build-store/*.png; do [ -f "$ART" ] && ASSETS+=("$ART"); done
+          gh release upload "${{ steps.rel.outputs.tag }}" "${ASSETS[@]}" --clobber
+          gh release upload "${{ steps.rel.outputs.tag }}" build-store/catalog.json --clobber

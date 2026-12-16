@@ -200,7 +200,7 @@ struct IslandRootView: View {
             closeTask?.cancel()
             closeTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, !isDropTargeted else { return }
+                guard !Task.isCancelled, !isDropTargeted, !ClaudeChat.shared.isOpen else { return }
                 IslandCenter.shared.collapse()
             }
         }

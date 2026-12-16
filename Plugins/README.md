@@ -34,8 +34,16 @@ Pushing a version tag runs the release workflow, which builds every tool with
 `catalog.json` plus one zip per tool to the GitHub Release. The app reads the catalog from
 `releases/latest/download/catalog.json`.
 
-To publish a new version of a tool, raise its `MARKETING_VERSION` in `project.yml`; installed
-copies show **Update** in the store.
+Tools also update on their own, without an app release: pushing a change under `Plugins/` to
+`main` runs `.github/workflows/tools.yml`, which rebuilds the tools and replaces `catalog.json`
+and the zips on the latest release. Versions are automatic — `Scripts/package-tools.sh` takes the
+major.minor of the tool's `MARKETING_VERSION` and adds one patch step per commit that changed
+`Plugins/<Tool>/`, so every pushed change shows **Update** in the store. The latest commit's
+message (subject and bullet lines) becomes the store's *What's New*, unless `store.json` has its
+own `whatsNew`. Raise `MARKETING_VERSION` by hand only for a bigger jump (1.0.x → 1.1.0).
+
+If PocketknifeKit changed since the latest release, the workflow skips publishing: tools built
+against the new Kit need the new app, so they go out with the next `v*` tag instead.
 
 If a change to PocketknifeKit would break already-built tools, raise
 `PocketknifeKitInfo.apiVersion` (and `PKKitAPI` in every tool target). Older apps then show

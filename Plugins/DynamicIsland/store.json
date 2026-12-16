@@ -16,11 +16,12 @@
     "Charging, low battery and AirPods battery",
     "Timers, stopwatch and Pomodoro",
     "Meeting heads-up with a Join button",
+    "Ask Claude from the island, with your clipboard one click away",
+    "Drag a file anywhere and the island opens to catch it",
     "File shelf with AirDrop",
     "Microphone and camera in-use dots",
     "Messages from scripts, Shortcuts and Claude Code",
     "Every feature can be switched off, tuned and reordered",
     "Uses no CPU while nothing is live"
-  ],
-  "whatsNew": "First release in the Tool Store."
+  ]
 }

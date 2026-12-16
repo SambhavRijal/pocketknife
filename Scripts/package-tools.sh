@@ -6,6 +6,11 @@
 # The base URL is where the zips will be downloadable from, e.g.
 #   https://github.com/SambhavRijal/pocketknife/releases/download/v0.2.0
 #
+# Versions are automatic: each tool's version is the major.minor of its MARKETING_VERSION in
+# project.yml, plus one patch step for every commit that changed Plugins/<Tool>/ since
+# VERSION_BASELINE. So any pushed change to a tool gives it a higher version, and installed
+# copies show "Update" in the Tool Store. Raise MARKETING_VERSION by hand for a bigger jump.
+#
 # Environment (all optional):
 #   SIGN_IDENTITY   codesign identity to re-sign each bundle with (must match the app's certificate)
 #   KEYCHAIN        keychain that holds SIGN_IDENTITY
@@ -16,6 +21,8 @@ cd "$(dirname "$0")/.."
 BASE_URL="${1:?usage: Scripts/package-tools.sh <download-base-url>}"
 BASE_URL="${BASE_URL%/}"
 OUT="build-store"
+# Commit after which tool changes start counting (v0.3.1, when every tool was published as 1.0.0).
+VERSION_BASELINE="5b49557"
 rm -rf "$OUT"
 mkdir -p "$OUT/entries"
 
@@ -26,12 +33,21 @@ fi
 for DIR in Plugins/*/; do
   TOOL="$(basename "$DIR")"
   [ -f "$DIR/store.json" ] || continue
-  echo "==> $TOOL"
+
+  # Automatic version: base major.minor from project.yml, patch = commits to this tool since the baseline.
+  BASE="$(awk -v t="  ${TOOL}Plugin:" '$0 == t { f = 1 } f && /MARKETING_VERSION:/ { print $2; exit }' project.yml)"
+  BASE="${BASE:-1.0.0}"
+  CHANGES="$(git rev-list --count "${VERSION_BASELINE}..HEAD" -- "$DIR" 2>/dev/null || echo 0)"
+  TOOL_VERSION="$(echo "$BASE" | awk -F. -v n="$CHANGES" '{ printf "%d.%d.%d", $1, $2, $3 + n }')"
+  # What's New: the latest commit that changed this tool (subject, then its bullet lines).
+  WHATS_NEW="$(git log -1 --format='%s%n%n%b' -- "$DIR" 2>/dev/null | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+  CHANGED_ON="$(git log -1 --format=%cs -- "$DIR" 2>/dev/null || true)"
+  echo "==> $TOOL $TOOL_VERSION"
 
   # shellcheck disable=SC2086
   xcodebuild -project Pocketknife.xcodeproj -scheme "${TOOL}Plugin" -configuration Release \
     -derivedDataPath "$OUT/derived" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
-    ${XCODEBUILD_ARGS:-} build -quiet
+    ${XCODEBUILD_ARGS:-} MARKETING_VERSION="$TOOL_VERSION" build -quiet
 
   # The tool's bundle is the one declaring a PKPluginID (packages put their own resource
   # bundles in the same folder).
@@ -70,9 +86,15 @@ for DIR in Plugins/*/; do
     N=$((N + 1)); cp "$SHOT" "$OUT/$ID-screenshot-$N.png"; ART+=("screenshot=$BASE_URL/$ID-screenshot-$N.png")
   done
 
+  WHATS_NEW="$WHATS_NEW" CHANGED_ON="$CHANGED_ON" \
   python3 - "$DIR/store.json" "$OUT/entries/$ID.json" "${ART[@]+"${ART[@]}"}" <<PY
-import json, sys, datetime
+import json, os, sys, datetime
 entry = json.load(open(sys.argv[1]))
+# store.json's whatsNew wins; otherwise the latest commit that changed the tool.
+if not entry.get("whatsNew") and os.environ.get("WHATS_NEW", "").strip():
+    entry["whatsNew"] = os.environ["WHATS_NEW"].strip()
+if os.environ.get("CHANGED_ON"):
+    entry.setdefault("released", os.environ["CHANGED_ON"])
 for art in sys.argv[3:]:
     kind, url = art.split("=", 1)
     if kind == "icon":

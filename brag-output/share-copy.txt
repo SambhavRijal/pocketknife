@@ -1,0 +1,1 @@
+Too many menu bar apps? Pocketknife folds grab-text, color picking, keep-awake, a cache cleaner and system stats into one icon. Free for macOS 14+: brew install --cask SambhavRijal/tap/pocketknife

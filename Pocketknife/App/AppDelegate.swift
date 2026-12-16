@@ -29,6 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Quietly check the store so Settings can badge available tool updates.
         Task { await ToolStore.shared.refreshCatalog(force: false) }
+        // Pocketknife stays running for days, so look again every few hours: tool updates are
+        // published on their own (not only with app releases) and should show up without a relaunch.
+        Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { _ in
+            Task { @MainActor in await ToolStore.shared.refreshCatalog(force: false) }
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
