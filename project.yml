@@ -226,6 +226,8 @@ targets:
       - sdk: QuickLookThumbnailing.framework
       - sdk: Vision.framework
       - sdk: AVFoundation.framework
+      - sdk: ScreenCaptureKit.framework
+      - sdk: CoreMedia.framework
     info:
       path: Plugins/DynamicIsland/Info.plist
       properties:

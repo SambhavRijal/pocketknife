@@ -129,6 +129,9 @@ struct WaveformView: NSViewRepresentable {
 final class WaveformNSView: NSView {
     private var bars: [CALayer] = []
     private var playing = false
+    /// Real-sound mode: bar heights come from `AudioLevels` instead of a loop.
+    private var meterTimer: Timer?
+    private var listening = false
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     override init(frame frameRect: NSRect) {
@@ -157,9 +160,59 @@ final class WaveformNSView: NSView {
         CATransaction.commit()
     }
 
-    func update(color: NSColor, playing: Bool) {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stopListening() } else if playing { update(color: currentColor, playing: true, force: true) }
+    }
+
+    private var currentColor: NSColor = .white
+
+    private var wantsRealSound: Bool {
+        MainActor.assumeIsolated { IslandSettings.shared.config.musicReactiveBars }
+    }
+
+    private func startListening() {
+        guard !listening else { return }
+        listening = true
+        MainActor.assumeIsolated { AudioLevels.shared.retain() }
+        for bar in bars { bar.removeAllAnimations() }
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyLevels() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        meterTimer = timer
+    }
+
+    private func stopListening() {
+        guard listening else { return }
+        listening = false
+        meterTimer?.invalidate()
+        meterTimer = nil
+        MainActor.assumeIsolated { AudioLevels.shared.release() }
+    }
+
+    private func applyLevels() {
+        let levels = AudioLevels.shared.levels
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(1.0 / 30)
+        for (index, bar) in bars.enumerated() {
+            let level = CGFloat(index < levels.count ? levels[index] : 0)
+            bar.transform = CATransform3DMakeScale(1, 0.22 + 0.78 * level, 1)
+        }
+        CATransaction.commit()
+    }
+
+    func update(color: NSColor, playing: Bool, force: Bool = false) {
+        currentColor = color
         for bar in bars { bar.backgroundColor = color.cgColor }
-        guard playing != self.playing || bars.first?.animationKeys() == nil else { return }
+        if playing, window != nil, wantsRealSound, !reduceMotion {
+            self.playing = true
+            startListening()
+            return
+        }
+        let wasListening = listening
+        stopListening()
+        guard force || wasListening || playing != self.playing || bars.first?.animationKeys() == nil else { return }
         self.playing = playing
         let durations: [Double] = [0.42, 0.55, 0.37, 0.48]
         let lows: [CGFloat] = [0.3, 0.45, 0.25, 0.4]

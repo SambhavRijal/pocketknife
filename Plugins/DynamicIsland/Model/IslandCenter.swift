@@ -59,6 +59,10 @@ final class IslandCenter {
             }
         }
 
+        if existing == nil, options.display != .silent, activity.isTransient || activity.isCritical {
+            react(CompanionMood.for(activity))
+        }
+
         if existing == nil, options.display != .silent {
             if options.sound { NSSound(named: "Pop")?.play() }
             if options.haptic { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
@@ -147,6 +151,23 @@ final class IslandCenter {
 
     func pin(_ id: String) {
         pinnedID = id
+    }
+
+    // MARK: - Companion
+
+    /// What the companion is reacting to right now; nil = it's tucked away.
+    private(set) var companionMood: CompanionMood?
+    @ObservationIgnored private var companionTask: Task<Void, Never>?
+
+    func react(_ mood: CompanionMood, for seconds: Double = 3.2) {
+        guard settings.config.companion else { return }
+        companionMood = mood
+        companionTask?.cancel()
+        companionTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.companionMood = nil
+        }
     }
 
     // MARK: - Open and close

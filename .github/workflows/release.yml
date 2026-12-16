@@ -68,6 +68,11 @@ jobs:
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" \
             build
 
+      - name: Fetch the Now Playing adapter (every app, browsers and YouTube included)
+        run: |
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          Scripts/fetch-mediaremote-adapter.sh || echo "::warning::Couldn't build mediaremote-adapter; Now Playing will only follow Music and Spotify."
+
       - name: Sign with the stable Pocketknife certificate
         # A stable signature keeps users' privacy permissions (Screen Recording, Accessibility…)
         # across updates. Without the secrets the ad-hoc build ships as before.

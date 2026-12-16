@@ -57,6 +57,8 @@ final class IslandController {
         Entry(source: LyricsSource.shared) { $0[.nowPlaying].isOn && $0.nowPlaying.lyrics },
         Entry(source: ClipboardSource.shared) { $0[.clipboard].isOn },
         Entry(source: ScreenshotSource.shared) { $0[.screenshot].isOn },
+        Entry(source: WatchSource.shared) { $0[.watch].isOn },
+        Entry(source: AgentsSource.shared) { $0[.agents].isOn },
     ]
 
     private func applySources() {

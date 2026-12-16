@@ -65,6 +65,7 @@ final class IslandWindowController {
     let model: IslandDisplayModel
     private let panel = IslandPanel()
     private var swipeAccumulator = CGSize.zero
+    private var invertedSwipe = true
 
     var displayID: CGDirectDisplayID { model.displayID }
 
@@ -112,16 +113,28 @@ final class IslandWindowController {
         switch event.phase {
         case .began:
             swipeAccumulator = .zero
+            invertedSwipe = event.isDirectionInvertedFromDevice
         case .changed:
             swipeAccumulator.width += event.scrollingDeltaX
             swipeAccumulator.height += event.scrollingDeltaY
         case .ended:
             let dx = swipeAccumulator.width, dy = swipeAccumulator.height
-            // Any clear vertical swipe dismisses (natural scrolling flips the sign, so either way).
-            if abs(dy) > abs(dx), abs(dy) > 30, config.swipeToDismiss {
-                IslandCenter.shared.dismissCurrent()
-            } else if abs(dx) > 40, config.swipeToSwitch {
-                IslandCenter.shared.cyclePrimary(dx < 0 ? 1 : -1)
+            let center = IslandCenter.shared
+            // Which way the fingers moved, whatever the scrolling direction setting.
+            let fingersDown = invertedSwipe ? dy > 0 : dy < 0
+            if abs(dy) > abs(dx), abs(dy) > 30 {
+                if fingersDown, !center.isExpanded {
+                    center.expand(on: model.displayID)       // pull the island open
+                } else if !fingersDown, config.swipeToDismiss {
+                    center.dismissCurrent()                  // push it back up
+                }
+            } else if abs(dx) > 40 {
+                let forward = invertedSwipe ? dx < 0 : dx > 0
+                if !center.isExpanded, center.primary?.kind == .nowPlaying, NowPlayingSource.shared.track != nil {
+                    forward ? NowPlayingSource.shared.next() : NowPlayingSource.shared.previous()
+                } else if config.swipeToSwitch {
+                    center.cyclePrimary(dx < 0 ? 1 : -1)
+                }
             }
             swipeAccumulator = .zero
         default:

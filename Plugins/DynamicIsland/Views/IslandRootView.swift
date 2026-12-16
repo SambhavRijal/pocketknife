@@ -79,6 +79,18 @@ struct IslandRootView: View {
                         .offset(x: layout.width + 6 - (layout.isPill ? 0 : layout.topRadius))
                 }
             }
+            .overlay(alignment: .topLeading) {
+                // The companion pops out on the left when something happens, or peeks when you come close.
+                if !layout.expanded, config.companion, layout.isVisible,
+                   let mood = center.companionMood ?? ((center.pull[display.displayID] ?? 0) >= 0.75 ? CompanionMood.idle : nil) {
+                    let size = max(18, min(26, layout.height - 6))
+                    CompanionView(mood: mood, size: size, anchor: CGPoint(
+                        x: display.geometry.screenFrame.midX - layout.width / 2 - size,
+                        y: display.geometry.screenFrame.maxY - layout.height / 2))
+                        .offset(x: (layout.isPill ? 0 : layout.topRadius) - size - 8, y: (layout.height - size) / 2)
+                        .allowsHitTesting(false)
+                }
+            }
             .onHover { hover($0, config: config, expanded: layout.expanded) }
             .onTapGesture {
                 if !layout.expanded, config.openTrigger != .shortcut {
@@ -104,10 +116,19 @@ struct IslandRootView: View {
         if layout.expanded {
             IslandExpandedView(topInset: layout.isPill ? 6 : layout.barHeight, scale: layout.scale)
                 .padding(.horizontal, layout.topRadius)
-                .transition(.opacity.animation(.easeOut(duration: 0.24).delay(0.1)))
+                // Content arrives once the shape is mostly open: it sharpens out of a blur and
+                // drops into place from under the notch; it leaves fast so the shape can close.
+                .transition(.asymmetric(
+                    insertion: AnyTransition(.blurReplace)
+                        .combined(with: .offset(x: 0, y: -10))
+                        .combined(with: .scale(scale: 0.97, anchor: .top))
+                        .animation(.spring(duration: 0.38, bounce: 0.1).delay(0.08)),
+                    removal: AnyTransition.opacity
+                        .combined(with: .scale(scale: 0.98, anchor: .top))
+                        .animation(.easeIn(duration: 0.12))))
         } else if let primary = layout.primary {
             compactRow(primary, layout)
-                .transition(.opacity.animation(.easeOut(duration: 0.12)))
+                .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.28)))
         } else if layout.showsRest {
             restRow(layout, config)
         } else {
@@ -225,8 +246,9 @@ struct IslandRootView: View {
         let motion = systemReduceMotion && config.motion != .none ? .reduced : config.motion
         switch motion {
         case .smooth:
-            // No overshoot: the island eases out of the notch and settles, like a sheet.
-            return expanded ? .smooth(duration: 0.5) : .smooth(duration: 0.36)
+            // Opening grows out of the notch with a small, capped swing; closing tucks back in
+            // without any bounce and a little faster, so it never feels like it lingers.
+            return expanded ? .spring(duration: 0.44, bounce: 0.16) : .spring(duration: 0.3, bounce: 0)
         case .apple: return .spring(response: 0.42, dampingFraction: expanded ? 0.78 : 0.9)
         case .snappy: return .spring(response: 0.26, dampingFraction: 0.92)
         case .reduced: return .easeInOut(duration: 0.18)

@@ -81,7 +81,7 @@ final class IslandSettings {
             c.openMinHeight = fresh.openMinHeight; c.pillSize = fresh.pillSize
             c.pillExtraWidth = fresh.pillExtraWidth; c.pillAtRest = fresh.pillAtRest
             c.smallNotchWidth = fresh.smallNotchWidth; c.smallNotchHeight = fresh.smallNotchHeight; c.textScale = fresh.textScale; c.glow = fresh.glow
-            c.magnetic = fresh.magnetic; c.outlineProgress = fresh.outlineProgress
+            c.magnetic = fresh.magnetic; c.outlineProgress = fresh.outlineProgress; c.companion = fresh.companion
             c.motion = fresh.motion; c.shadow = fresh.shadow; c.rest = fresh.rest
         case .behaviour:
             c.openTrigger = fresh.openTrigger; c.hoverDelay = fresh.hoverDelay; c.closeDelay = fresh.closeDelay

@@ -160,6 +160,7 @@ struct IslandSettingsView: View {
             Toggle("Soft glow in the album's colour", isOn: $settings.config.glow)
             Toggle("Magnetic: swells as the pointer comes near", isOn: $settings.config.magnetic)
             Toggle("Timers and downloads trace their progress around the island", isOn: $settings.config.outlineProgress)
+            Toggle("Companion: a little friend beside the island", isOn: $settings.config.companion)
             Toggle("Shadow when open", isOn: $settings.config.shadow)
         } header: {
             sectionHeader("Look", reset: .look)
@@ -413,6 +414,7 @@ struct KindOptionsView: View {
         switch kind {
         case .nowPlaying:
             Toggle("Album artwork", isOn: $settings.config.nowPlaying.showArtwork)
+            Toggle("Bars follow the music (listens through Screen Recording)", isOn: $settings.config.musicReactiveBars)
             Picker("Waveform", selection: $settings.config.nowPlaying.waveform) {
                 ForEach(WaveformStyle.allCases) { Text($0.title).tag($0) }
             }
@@ -521,6 +523,13 @@ struct KindOptionsView: View {
                 .font(.caption).foregroundStyle(.secondary)
         case .screenshot:
             Text("Watches \(ScreenshotSource.screenshotFolder.path). Copy Text reads the screenshot on this Mac.")
+                .font(.caption).foregroundStyle(.secondary)
+        case .watch:
+            Button("Watch Part of a Window…") { WatchSource.shared.pickRegion() }
+            Text("Drag over a build log, a progress bar, a price or a chat. Pictures stay on this Mac.")
+                .font(.caption).foregroundStyle(.secondary)
+        case .agents:
+            Text("Reads Claude Code's and Codex's local session logs (~/.claude, ~/.codex). Nothing leaves this Mac.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

@@ -49,6 +49,10 @@ enum IslandSamples {
             sample(.symbol("sparkles", .purple), .symbol("bell.fill", .purple), "Claude Code", "Needs your input")
         case .clipboard:
             sample(.symbol("circle.fill", .orange), .text("#FF8800", .white), "Colour #FF8800", "rgb(255, 136, 0)")
+        case .watch:
+            sample(.symbol("eye.circle.fill", .orange), .symbol("bell.fill", .orange), "Build log changed", "Xcode")
+        case .agents:
+            sample(.symbol("sparkle", .orange), .text("2", .orange), "Claude is working", "pocketknife")
         case .screenshot:
             sample(.symbol("camera.viewfinder", .white), .symbol("text.viewfinder", .white), "Screenshot", "Copy Text · Ask Claude · Shelf")
         }

@@ -65,6 +65,10 @@ for DIR in Plugins/*/; do
   KITAPI="$(/usr/libexec/PlistBuddy -c 'Print :PKKitAPI' "$PLIST")"
 
   if [ -n "${SIGN_IDENTITY:-}" ]; then
+    # Code shipped inside a tool's resources (the Now Playing adapter) is signed first, inside-out.
+    find "$BUNDLE/Contents/Resources" -name '*.framework' -type d -prune 2>/dev/null | while read -r FW; do
+      codesign --force --timestamp=none ${KEYCHAIN:+--keychain "$KEYCHAIN"} --sign "$SIGN_IDENTITY" "$FW"
+    done
     codesign --force --options runtime --timestamp=none \
       ${KEYCHAIN:+--keychain "$KEYCHAIN"} --sign "$SIGN_IDENTITY" "$BUNDLE"
   fi

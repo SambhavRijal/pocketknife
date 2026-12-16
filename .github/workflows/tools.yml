@@ -53,6 +53,12 @@ jobs:
         if: steps.rel.outputs.skip != '1'
         run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
+      - name: Fetch the Now Playing adapter (every app, browsers and YouTube included)
+        if: steps.rel.outputs.skip != '1'
+        run: |
+          command -v cmake >/dev/null 2>&1 || brew install cmake
+          Scripts/fetch-mediaremote-adapter.sh || echo "::warning::Couldn't build mediaremote-adapter; Now Playing will only follow Music and Spotify."
+
       - name: Build, sign and package the tools
         if: steps.rel.outputs.skip != '1'
         env:

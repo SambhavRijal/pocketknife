@@ -10,6 +10,7 @@ struct IslandExpandedView: View {
 
     private var center: IslandCenter { .shared }
     private var settings: IslandSettings { .shared }
+    @Namespace private var tabSelection
 
     var body: some View {
         let panels = availablePanels
@@ -28,11 +29,14 @@ struct IslandExpandedView: View {
                 case .claude: ClaudePanel()
                 case .notes: NotesPanel()
                 case .mirror: MirrorPanel()
+                case .watch: WatchPanel()
+                case .agents: AgentsPanel()
+                case .menuBar: MenuBarPanel()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .id(selected)
-            .transition(.opacity)
+            .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.26)))
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 18)
@@ -47,7 +51,9 @@ struct IslandExpandedView: View {
             case .timers: settings.isOn(.timer)
             case .shelf: settings.isOn(.shelf)
             case .calendar: settings.isOn(.calendar) && CalendarSource.shared.status == .running
-            case .activities, .claude, .notes, .mirror: true
+            case .activities, .claude, .notes, .mirror, .menuBar: true
+            case .watch: settings.isOn(.watch)
+            case .agents: settings.isOn(.agents)
             }
         }
         return panels.isEmpty ? [.activities] : panels
@@ -61,6 +67,8 @@ struct IslandExpandedView: View {
         case .timer: .timers
         case .shelf: .shelf
         case .calendar: .calendar
+        case .watch: .watch
+        case .agents: .agents
         case nil: nil
         default: .activities
         }
@@ -70,18 +78,31 @@ struct IslandExpandedView: View {
 
     private func header(_ panels: [ExpandedPanel], _ selected: ExpandedPanel) -> some View {
         HStack(spacing: 4) {
+            if settings.config.companion {
+                CompanionView(mood: center.companionMood ?? (NowPlayingSource.shared.track?.isPlaying == true ? .vibing : .idle),
+                              size: 18, anchor: CGPoint(x: NSScreen.main?.frame.midX ?? 0, y: NSScreen.main?.frame.maxY ?? 0))
+                    .padding(.trailing, 4)
+            }
             if panels.count > 1 {
                 ForEach(panels) { panel in
                     Button {
-                        withAnimation(.easeOut(duration: 0.15)) { center.selectedPanel = panel }
+                        withAnimation(.spring(duration: 0.32, bounce: 0.2)) { center.selectedPanel = panel }
                     } label: {
                         Image(systemName: panel.symbol)
                             .font(.system(size: 11.5, weight: .semibold))
+                            .symbolRenderingMode(.hierarchical)
                             .frame(width: 26, height: 22)
-                            .background(Capsule().fill(Color.white.opacity(panel == selected ? 0.18 : 0)))
-                            .foregroundStyle(.white.opacity(panel == selected ? 1 : 0.55))
+                            .background {
+                                // One pill that slides between tabs instead of blinking.
+                                if panel == selected {
+                                    Capsule().fill(Color.white.opacity(0.18))
+                                        .matchedGeometryEffect(id: "tab", in: tabSelection)
+                                }
+                            }
+                            .foregroundStyle(.white.opacity(panel == selected ? 1 : 0.5))
+                            .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandPressStyle())
                     .help(panel.title)
                     .accessibilityLabel(panel.title)
                 }
@@ -104,16 +125,27 @@ struct IslandExpandedView: View {
 
 // MARK: - Shared bits
 
+/// Buttons in the island: brighten on hover, give under the finger with a quick spring.
+struct IslandPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.spring(duration: 0.22, bounce: 0.35), value: configuration.isPressed)
+    }
+}
+
 struct IslandChip: View {
     let title: String
     var symbol: String?
     var prominent = false
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                if let symbol { Image(systemName: symbol) }
+            HStack(spacing: 5) {
+                if let symbol { Image(systemName: symbol).symbolRenderingMode(.hierarchical) }
                 Text(title)
                     .lineLimit(1)
             }
@@ -121,10 +153,19 @@ struct IslandChip: View {
             .fixedSize()
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(Capsule().fill(prominent ? Color.accentColor : Color.white.opacity(0.13)))
+            .background(
+                Capsule().fill(prominent
+                    ? AnyShapeStyle(LinearGradient(colors: [Color.accentColor.opacity(0.95), Color.accentColor.opacity(0.75)],
+                                                   startPoint: .top, endPoint: .bottom))
+                    : AnyShapeStyle(Color.white.opacity(hovering ? 0.2 : 0.12)))
+            )
+            .overlay(Capsule().strokeBorder(Color.white.opacity(prominent ? 0.18 : 0.06), lineWidth: 0.5))
             .foregroundStyle(.white)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 
@@ -133,15 +174,19 @@ struct IslandIconButton: View {
     var size: CGFloat = 15
     var help: String = ""
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .frame(width: size + 16, height: size + 12)
+                .background(Circle().fill(Color.white.opacity(hovering ? 0.12 : 0)).padding(2))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .help(help)
         .accessibilityLabel(help)
     }
@@ -600,29 +645,87 @@ struct CalendarPanel: View {
     private var source: CalendarSource { .shared }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            let events = Array(source.upcoming.prefix(3))
-            if events.isEmpty {
-                Text("Nothing else today")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.55))
-            }
-            ForEach(events, id: \.id) { event in
-                HStack(spacing: 10) {
-                    Capsule().fill(event.color).frame(width: 4, height: 30)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(event.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        Text(event.timeText).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
-                    }
-                    Spacer()
-                    if let link = event.joinURL {
-                        IslandChip(title: "Join", symbol: "video.fill", prominent: true) {
-                            NSWorkspace.shared.open(link)
-                            IslandCenter.shared.collapse()
+        HStack(alignment: .top, spacing: 16) {
+            MonthGrid()
+                .frame(width: 168)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                    .font(.system(size: 13, weight: .semibold))
+                let events = Array(source.upcoming.prefix(3))
+                if events.isEmpty {
+                    Text("Nothing else today")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                ForEach(events, id: \.id) { event in
+                    let live = event.start <= Date() && event.end > Date()
+                    HStack(spacing: 10) {
+                        Capsule().fill(event.color).frame(width: 4, height: 32)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(event.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(live ? "Now · until \(event.end.formatted(date: .omitted, time: .shortened))" : event.timeText)
+                                .font(.system(size: 11))
+                                .foregroundStyle(live ? event.color : Color.white.opacity(0.6))
                         }
+                        Spacer(minLength: 4)
+                        if let link = event.joinURL {
+                            IslandChip(title: "Join", symbol: "video.fill", prominent: true) {
+                                NSWorkspace.shared.open(link)
+                                IslandCenter.shared.collapse()
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(live ? event.color.opacity(0.14) : Color.white.opacity(0.05)))
+                }
+            }
+        }
+    }
+}
+
+/// This month at a glance, today ringed.
+struct MonthGrid: View {
+    @State private var offset = 0
+
+    var body: some View {
+        let calendar = Calendar.current
+        let today = Date()
+        let month = calendar.date(byAdding: .month, value: offset, to: today) ?? today
+        let start = calendar.date(from: calendar.dateComponents([.year, .month], from: month)) ?? month
+        let days = calendar.range(of: .day, in: .month, for: start)?.count ?? 30
+        let lead = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        let ordered = Array(symbols[(calendar.firstWeekday - 1)...] + symbols[..<(calendar.firstWeekday - 1)])
+
+        VStack(spacing: 6) {
+            HStack {
+                Text(start.formatted(.dateTime.month(.wide).year()))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                IslandIconButton(symbol: "chevron.left", size: 9, help: "Previous month") { withAnimation(.smooth) { offset -= 1 } }
+                IslandIconButton(symbol: "chevron.right", size: 9, help: "Next month") { withAnimation(.smooth) { offset += 1 } }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 3) {
+                ForEach(Array(ordered.enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(.white.opacity(0.4))
+                }
+                ForEach(0..<(lead + days), id: \.self) { index in
+                    if index < lead {
+                        Color.clear.frame(height: 18)
+                    } else {
+                        let day = index - lead + 1
+                        let isToday = offset == 0 && day == calendar.component(.day, from: today)
+                        Text("\(day)")
+                            .font(.system(size: 10.5, weight: isToday ? .bold : .medium).monospacedDigit())
+                            .foregroundStyle(isToday ? Color.black : .white.opacity(0.85))
+                            .frame(width: 20, height: 18)
+                            .background(Circle().fill(isToday ? Color.white : .clear))
                     }
                 }
             }
+            .id(offset)
+            .transition(AnyTransition(.blurReplace))
         }
     }
 }
