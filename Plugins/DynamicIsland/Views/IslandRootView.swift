@@ -51,6 +51,7 @@ struct IslandRootView: View {
 
         content(layout, config)
             .frame(width: layout.width, height: layout.expanded ? nil : layout.height, alignment: .top)
+            .frame(minHeight: layout.expanded ? layout.openMinHeight : nil, alignment: .top)
             .background(Color.black)
             .clipShape(shape)
             .contentShape(shape)
@@ -88,7 +89,7 @@ struct IslandRootView: View {
         if layout.expanded {
             IslandExpandedView(topInset: layout.isPill ? 6 : layout.barHeight, scale: layout.scale)
                 .padding(.horizontal, layout.topRadius)
-                .transition(.opacity.animation(.easeOut(duration: 0.16).delay(0.07)))
+                .transition(.opacity.animation(.easeOut(duration: 0.24).delay(0.1)))
         } else if let primary = layout.primary {
             compactRow(primary, layout)
                 .transition(.opacity.animation(.easeOut(duration: 0.12)))
@@ -123,30 +124,42 @@ struct IslandRootView: View {
 
     @ViewBuilder
     private func restRow(_ layout: Layout, _ config: IslandConfig) -> some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: layout.leadingWidth)
-            Spacer(minLength: layout.notchWidth + 8)
-            Group {
-                switch config.rest {
-                case .battery:
-                    if let state = PowerSource.shared.state {
-                        GlyphView(glyph: .battery(state.fraction, state.isCharging), scale: layout.scale * 0.92)
-                    }
-                case .clock:
-                    TimelineView(.everyMinute) { context in
-                        Text(context.date, format: .dateTime.hour().minute())
-                            .font(.system(size: 12 * layout.scale, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                    }
-                case .none:
-                    EmptyView()
-                }
+        if layout.isPill {
+            // The idle pill on a display without a notch: just the accessory, centred.
+            restAccessory(layout, config)
+                .frame(maxWidth: .infinity)
+                .frame(height: layout.height)
+        } else {
+            HStack(spacing: 0) {
+                Color.clear.frame(width: layout.leadingWidth)
+                Spacer(minLength: layout.notchWidth + 8)
+                restAccessory(layout, config)
+                    .frame(width: layout.trailingWidth)
             }
-            .frame(width: layout.trailingWidth)
+            .padding(.horizontal, Layout.sidePadding + layout.topRadius)
+            .frame(height: layout.height)
         }
-        .padding(.horizontal, Layout.sidePadding + layout.topRadius)
-        .frame(height: layout.height)
+    }
+
+    @ViewBuilder
+    private func restAccessory(_ layout: Layout, _ config: IslandConfig) -> some View {
+        Group {
+            switch config.rest {
+            case .battery:
+                if let state = PowerSource.shared.state {
+                    GlyphView(glyph: .battery(state.fraction, state.isCharging), scale: layout.scale * 0.92)
+                }
+            case .clock:
+                TimelineView(.everyMinute) { context in
+                    Text(context.date, format: .dateTime.hour().minute())
+                        .font(.system(size: 12 * layout.scale, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                }
+            case .none:
+                EmptyView()
+            }
+        }
     }
 
     private func bubbles(_ layout: Layout) -> some View {
@@ -196,6 +209,9 @@ struct IslandRootView: View {
     private func animation(_ config: IslandConfig, expanded: Bool) -> Animation? {
         let motion = systemReduceMotion && config.motion != .none ? .reduced : config.motion
         switch motion {
+        case .smooth:
+            // No overshoot: the island eases out of the notch and settles, like a sheet.
+            return expanded ? .smooth(duration: 0.5) : .smooth(duration: 0.36)
         case .apple: return .spring(response: 0.42, dampingFraction: expanded ? 0.78 : 0.9)
         case .snappy: return .spring(response: 0.26, dampingFraction: 0.92)
         case .reduced: return .easeInOut(duration: 0.18)
@@ -233,16 +249,20 @@ private struct Layout {
     let trailingWidth: CGFloat
     let peek: Bool
     let showsRest: Bool
+    let openMinHeight: CGFloat?
     let isVisible: Bool
 
     init(display: IslandDisplayModel, config: IslandConfig, center: IslandCenter, isHovering: Bool) {
         let geometry = display.geometry
         let standAside = display.style == .standAside
         expanded = center.isExpanded(on: display.displayID)
-        isPill = display.style == .pill || standAside || !geometry.hasNotch
-        scale = CGFloat(config.textScale)
-        barHeight = geometry.barHeight
-        notchWidth = isPill ? 0 : geometry.notchWidth
+        // "Around the notch" on a screen without one draws a small notch of its own.
+        isPill = display.style == .pill || standAside
+        let fakeNotch = !isPill && !geometry.hasNotch
+        let pillSize = isPill ? CGFloat(min(max(config.pillSize, 0.7), 1.8)) : 1
+        scale = CGFloat(config.textScale) * (expanded ? 1 : pillSize)
+        barHeight = fakeNotch ? CGFloat(min(max(config.smallNotchHeight, 20), 44)) : geometry.barHeight
+        notchWidth = isPill ? 0 : (fakeNotch ? CGFloat(min(max(config.smallNotchWidth, 80), 320)) : geometry.notchWidth)
 
         // In full screen, the rule decides what may still show.
         var main = center.primary
@@ -263,11 +283,17 @@ private struct Layout {
         primary = main
         bubbles = others
 
-        let base = isPill ? max(26, geometry.barHeight - 4) : geometry.barHeight
+        let base = isPill ? (max(26, geometry.barHeight - 4) * pillSize).rounded() : barHeight
         peek = isHovering && !expanded && config.openTrigger != .shortcut
         height = base + (peek ? 3 : 0)
         let hasRest = config.rest != .none && !isPill
-        showsRest = primary == nil && hasRest
+        // An idle pill on displays without a notch, so the island can be found and opened there.
+        let pillIdle = isPill && !standAside && config.pillAtRest
+            && !(display.isFullScreen && config.fullScreen != .always)
+        showsRest = primary == nil && (hasRest || pillIdle)
+        let extraWidth = isPill ? CGFloat(min(max(config.pillExtraWidth, 0), 200)) : 0
+        let minH = CGFloat(min(max(config.openMinHeight, 0), 360))
+        openMinHeight = minH > 0 ? minH : nil
 
         // At rest the island is exactly the hardware notch: no shoulders, the notch's own corners.
         let atRest = !expanded && primary == nil && !showsRest && !peek
@@ -280,6 +306,9 @@ private struct Layout {
         } else if hasRest {
             leadingWidth = 52 * scale
             trailingWidth = 52 * scale
+        } else if pillIdle {
+            leadingWidth = 0
+            trailingWidth = config.rest == .none ? 0 : 52 * scale
         } else {
             leadingWidth = 0
             trailingWidth = 0
@@ -287,10 +316,12 @@ private struct Layout {
 
         let body: CGFloat
         if expanded {
-            body = config.expandedWidth.points
+            body = CGFloat(min(max(config.openWidth, 360), 700))
         } else if let primary {
             let middle = isPill ? min(170, max(60, CGFloat(primary.title.count) * 6.5 * scale)) + 16 : notchWidth + 8
-            body = leadingWidth + trailingWidth + middle + 2 * Self.sidePadding
+            body = leadingWidth + trailingWidth + middle + 2 * Self.sidePadding + extraWidth
+        } else if pillIdle {
+            body = (config.rest == .none ? 64 * pillSize : trailingWidth + 24) + extraWidth
         } else if showsRest {
             body = notchWidth + 8 + leadingWidth + trailingWidth + 2 * Self.sidePadding
         } else {
@@ -299,7 +330,7 @@ private struct Layout {
         width = (body + (peek ? 12 : 0) + 2 * topRadius).rounded()
 
         // A pill (or the stand-aside drop-down) only exists while something is live.
-        let pillHasSomething = expanded || primary != nil
+        let pillHasSomething = expanded || primary != nil || showsRest
         isVisible = config.enabled && (isPill ? pillHasSomething : true)
             && !(display.isFullScreen && config.fullScreen == .hide && !expanded)
     }

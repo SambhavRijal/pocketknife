@@ -123,12 +123,28 @@ struct IslandSettingsView: View {
                 ForEach(IslandStyle.allCases) { Text($0.title).tag($0) }
             }
             Picker("Other displays", selection: $settings.config.externalStyle) {
-                ForEach(IslandStyle.allCases.filter { $0 != .standAside }) { Text($0.title).tag($0) }
-            }
-            Picker("Open width", selection: $settings.config.expandedWidth) {
-                ForEach(ExpandedWidth.allCases) { Text($0.title).tag($0) }
+                Text("Small notch").tag(IslandStyle.notch)
+                Text("Small pill").tag(IslandStyle.pill)
+                Text("Off").tag(IslandStyle.off)
             }
             .pickerStyle(.segmented)
+            if settings.config.externalStyle == .notch {
+                pointsSlider("Small notch width", value: $settings.config.smallNotchWidth, range: 80...320, step: 5)
+                pointsSlider("Small notch height", value: $settings.config.smallNotchHeight, range: 20...44, step: 1)
+            }
+            if settings.config.externalStyle == .pill {
+                Toggle("Keep the pill showing when nothing is live", isOn: $settings.config.pillAtRest)
+            }
+            pointsSlider("Open width", value: $settings.config.openWidth, range: 360...700, step: 10)
+            pointsSlider("Open height (minimum)", value: $settings.config.openMinHeight, range: 0...360,
+                         step: 10, zeroLabel: "Fit")
+            LabeledContent("Pill size") {
+                HStack {
+                    Slider(value: $settings.config.pillSize, in: 0.7...1.8, step: 0.05)
+                    Text("\(Int((settings.config.pillSize * 100).rounded()))%").monospacedDigit().frame(width: 44)
+                }
+            }
+            pointsSlider("Pill extra width", value: $settings.config.pillExtraWidth, range: 0...200, step: 5)
             LabeledContent("Text size") {
                 HStack {
                     Slider(value: $settings.config.textScale, in: 0.85...1.3, step: 0.05)
@@ -329,6 +345,17 @@ struct IslandSettingsView: View {
             Text(title)
             Spacer()
             Button("Reset") { settings.reset(reset) }.buttonStyle(.link).font(.caption)
+        }
+    }
+
+    private func pointsSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>,
+                              step: Double, zeroLabel: String? = nil) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: value, in: range, step: step)
+                Text(value.wrappedValue == 0 && zeroLabel != nil ? zeroLabel! : "\(Int(value.wrappedValue)) pt")
+                    .monospacedDigit().frame(width: 52)
+            }
         }
     }
 

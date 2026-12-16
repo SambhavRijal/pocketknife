@@ -187,10 +187,11 @@ enum ExpandedWidth: String, Codable, CaseIterable, Identifiable {
 }
 
 enum MotionStyle: String, Codable, CaseIterable, Identifiable {
-    case apple, snappy, reduced, none
+    case smooth, apple, snappy, reduced, none
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .smooth: "Smooth"
         case .apple: "Springy (like iPhone)"
         case .snappy: "Snappy"
         case .reduced: "Reduced (fades only)"
@@ -386,10 +387,25 @@ struct IslandConfig: Codable, Equatable {
     // Look
     var builtInStyle: IslandStyle = .notch
     var externalStyle: IslandStyle = .pill
+    /// Kept only so older saved settings still decode; `openWidth` is what's used.
     var expandedWidth: ExpandedWidth = .medium
+    /// Width of the open island, in points.
+    var openWidth: Double = 500
+    /// Minimum height of the open island; 0 = fit the content.
+    var openMinHeight: Double = 0
+    /// Size of the floating pill and its bubbles (1 = default).
+    var pillSize: Double = 1
+    /// Extra width added to the floating pill, in points.
+    var pillExtraWidth: Double = 0
+    /// Keep a small pill on displays without a notch even when nothing is live, so there's
+    /// always something to hover or click.
+    var pillAtRest = true
+    /// Size of the notch drawn on displays that don't have a hardware one.
+    var smallNotchWidth: Double = 160
+    var smallNotchHeight: Double = 28
     var textScale: Double = 1
     var glow = false
-    var motion: MotionStyle = .apple
+    var motion: MotionStyle = .smooth
     var shadow = true
     var rest: RestAccessory = .none
 
@@ -401,7 +417,7 @@ struct IslandConfig: Codable, Equatable {
     var swipeToDismiss = true
     var swipeToSwitch = true
     var hapticOnOpen = true
-    var displays: DisplayChoice = .builtIn
+    var displays: DisplayChoice = .all
     var fullScreen: FullScreenRule = .importantOnly
     var hideFromCapture = true
 
@@ -469,6 +485,7 @@ struct IslandConfig: Codable, Equatable {
     // default instead of throwing the whole configuration away.
     private enum CodingKeys: String, CodingKey {
         case enabled, kinds, priority, builtInStyle, externalStyle, expandedWidth, textScale, glow, motion
+        case openWidth, openMinHeight, pillSize, pillExtraWidth, pillAtRest, smallNotchWidth, smallNotchHeight
         case shadow, rest, openTrigger, hoverDelay, closeDelay, clickOutsideCloses, swipeToDismiss
         case swipeToSwitch, hapticOnOpen, displays, fullScreen, hideFromCapture, panelOrder, hiddenPanels
         case defaultPanel, nowPlaying, hud, battery, bluetooth, timer, notifications, calendar, shelf
@@ -484,6 +501,10 @@ struct IslandConfig: Codable, Equatable {
         read(.enabled, &enabled); read(.kinds, &kinds); read(.priority, &priority)
         read(.builtInStyle, &builtInStyle); read(.externalStyle, &externalStyle)
         read(.expandedWidth, &expandedWidth); read(.textScale, &textScale); read(.glow, &glow)
+        openWidth = Double(expandedWidth.points) // older settings: carry the old preset over
+        read(.openWidth, &openWidth); read(.openMinHeight, &openMinHeight)
+        read(.pillSize, &pillSize); read(.pillExtraWidth, &pillExtraWidth); read(.pillAtRest, &pillAtRest)
+        read(.smallNotchWidth, &smallNotchWidth); read(.smallNotchHeight, &smallNotchHeight)
         read(.motion, &motion); read(.shadow, &shadow); read(.rest, &rest)
         read(.openTrigger, &openTrigger); read(.hoverDelay, &hoverDelay); read(.closeDelay, &closeDelay)
         read(.clickOutsideCloses, &clickOutsideCloses); read(.swipeToDismiss, &swipeToDismiss)

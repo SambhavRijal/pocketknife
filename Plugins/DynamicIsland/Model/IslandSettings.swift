@@ -10,6 +10,8 @@ final class IslandSettings {
     static let shared = IslandSettings()
 
     private static let key = "island.config"
+    /// Set once the v2 defaults (smooth motion, all displays) have been applied to old settings.
+    private static let migrationKey = "island.migratedV2"
 
     var config: IslandConfig {
         didSet {
@@ -22,8 +24,17 @@ final class IslandSettings {
     private init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(IslandConfig.self, from: data) {
-            config = saved
+            var migrated = saved
+            if !UserDefaults.standard.bool(forKey: Self.migrationKey) {
+                // The old defaults were a bouncy spring and the built-in display only.
+                if migrated.motion == .apple { migrated.motion = .smooth }
+                if migrated.displays == .builtIn { migrated.displays = .all }
+                UserDefaults.standard.set(true, forKey: Self.migrationKey)
+            }
+            config = migrated
+            if migrated != saved { save() }
         } else {
+            UserDefaults.standard.set(true, forKey: Self.migrationKey)
             config = .preset(.minimal)
         }
     }
@@ -66,7 +77,10 @@ final class IslandSettings {
             c.priority = fresh.priority
         case .look:
             c.builtInStyle = fresh.builtInStyle; c.externalStyle = fresh.externalStyle
-            c.expandedWidth = fresh.expandedWidth; c.textScale = fresh.textScale; c.glow = fresh.glow
+            c.expandedWidth = fresh.expandedWidth; c.openWidth = fresh.openWidth
+            c.openMinHeight = fresh.openMinHeight; c.pillSize = fresh.pillSize
+            c.pillExtraWidth = fresh.pillExtraWidth; c.pillAtRest = fresh.pillAtRest
+            c.smallNotchWidth = fresh.smallNotchWidth; c.smallNotchHeight = fresh.smallNotchHeight; c.textScale = fresh.textScale; c.glow = fresh.glow
             c.motion = fresh.motion; c.shadow = fresh.shadow; c.rest = fresh.rest
         case .behaviour:
             c.openTrigger = fresh.openTrigger; c.hoverDelay = fresh.hoverDelay; c.closeDelay = fresh.closeDelay
