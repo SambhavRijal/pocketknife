@@ -17,10 +17,10 @@ struct ClaudePanel: View {
         }
         .background(IslandKeyFocus())
         .onAppear {
-            chat.isOpen = true
+            IslandCenter.shared.holdOpen += 1
             inputFocused = true
         }
-        .onDisappear { chat.isOpen = false }
+        .onDisappear { IslandCenter.shared.holdOpen -= 1 }
         .onExitCommand { IslandCenter.shared.collapse() }
     }
 
@@ -39,6 +39,16 @@ struct ClaudePanel: View {
                     .foregroundStyle(.orange)
                     .lineLimit(3)
             }
+            if let attachment = chat.attachment {
+                HStack(spacing: 8) {
+                    AttachmentThumb(url: attachment, size: 40)
+                    Text("Picture attached · ask anything about it")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.7))
+                    Spacer(minLength: 0)
+                    IslandIconButton(symbol: "xmark", size: 10, help: "Remove") { chat.clearAttachment() }
+                }
+            }
             inputRow
         }
     }
@@ -48,7 +58,7 @@ struct ClaudePanel: View {
             HStack(spacing: 8) {
                 ClaudeMark(size: 26, thinking: false)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Ask Claude anything")
+                    Text("Ask Claude, or tell it what to do")
                         .font(.system(size: 14, weight: .semibold))
                     Text(chat.backend.label)
                         .font(.system(size: 11))
@@ -57,6 +67,12 @@ struct ClaudePanel: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    IslandChip(title: chat.isCapturingScreen ? "Looking…" : "Look at my screen", symbol: "eye", prominent: true) {
+                        chat.lookAtScreen()
+                    }
+                    IslandChip(title: "Focus mode", symbol: "leaf.fill") {
+                        chat.send("Start a 25 minute focus timer and play my music.")
+                    }
                     IslandChip(title: "Explain my clipboard", symbol: "doc.on.clipboard") {
                         chat.askAboutClipboard("Explain this simply:")
                     }
@@ -95,8 +111,11 @@ struct ClaudePanel: View {
     private func bubble(_ message: ChatMessage) -> some View {
         switch message.role {
         case .user:
-            HStack {
+            HStack(alignment: .bottom, spacing: 6) {
                 Spacer(minLength: 40)
+                if let path = message.imagePath {
+                    AttachmentThumb(url: URL(fileURLWithPath: path), size: 44)
+                }
                 Text(message.text)
                     .font(.system(size: 12.5))
                     .lineLimit(6)
@@ -112,11 +131,22 @@ struct ClaudePanel: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(.white.opacity(0.5))
                 } else {
-                    Text(Self.styled(message.text))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(Self.styled(IslandAgent.visibleText(message.text)))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ForEach(message.actions, id: \.self) { done in
+                            Label(done, systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.green.opacity(0.14)))
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -134,6 +164,9 @@ struct ClaudePanel: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.1)))
+            if chat.messages.isEmpty == false, chat.attachment == nil {
+                IslandIconButton(symbol: "eye", size: 12, help: "Look at my screen") { chat.lookAtScreen() }
+            }
             if chat.isReplying {
                 circleButton("stop.fill", help: "Stop") { chat.stop() }
             } else {
@@ -224,6 +257,27 @@ struct ClaudePanel: View {
     }
 }
 
+/// A small rounded preview of an attached picture.
+struct AttachmentThumb: View {
+    let url: URL
+    let size: CGFloat
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Color.white.opacity(0.1)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.2)))
+        .task(id: url) { image = ImageTools.thumbnail(url, maxPixel: Int(size * 3)) }
+    }
+}
+
 /// Claude's mark: an orange spark that turns slowly while a reply is being written.
 struct ClaudeMark: View {
     let size: CGFloat
@@ -253,14 +307,15 @@ struct IslandKeyFocus: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let panel = window as? IslandPanel else { return }
-            panel.allowsKey = true
+            panel.keyHolders += 1
             panel.makeKey()
         }
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             if newWindow == nil, let panel = window as? IslandPanel {
-                panel.allowsKey = false
-                panel.resignKey()
+                // Another text field may already be showing (switching panels): only the last one gives focus back.
+                panel.keyHolders = max(0, panel.keyHolders - 1)
+                if panel.keyHolders == 0 { panel.resignKey() }
             }
             super.viewWillMove(toWindow: newWindow)
         }

@@ -22,10 +22,10 @@ final class IslandPanel: NSPanel {
         animationBehavior = .none
     }
 
-    /// Turned on only while the island shows a text field (the Claude chat).
-    var allowsKey = false
+    /// Text fields showing in the island (Claude, Notes). Only then can it take the keyboard.
+    var keyHolders = 0
 
-    override var canBecomeKey: Bool { allowsKey }
+    override var canBecomeKey: Bool { keyHolders > 0 }
     override var canBecomeMain: Bool { false }
 }
 

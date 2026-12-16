@@ -224,6 +224,8 @@ targets:
       - sdk: CoreAudio.framework
       - sdk: IOKit.framework
       - sdk: QuickLookThumbnailing.framework
+      - sdk: Vision.framework
+      - sdk: AVFoundation.framework
     info:
       path: Plugins/DynamicIsland/Info.plist
       properties:

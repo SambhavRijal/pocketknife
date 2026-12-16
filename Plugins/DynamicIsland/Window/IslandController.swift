@@ -25,6 +25,7 @@ final class IslandController {
     private var shortcutsRegistered = false
     private var fullScreenTask: Task<Void, Never>?
     private var rebuildTask: Task<Void, Never>?
+    private var magnetMonitors: [Any] = []
 
     private var config: IslandConfig { IslandSettings.shared.config }
 
@@ -54,6 +55,8 @@ final class IslandController {
         Entry(source: InboxSource.shared) { $0[.inbox].isOn },
         Entry(source: NotificationMirror.shared) { $0[.notification].isOn },
         Entry(source: LyricsSource.shared) { $0[.nowPlaying].isOn && $0.nowPlaying.lyrics },
+        Entry(source: ClipboardSource.shared) { $0[.clipboard].isOn },
+        Entry(source: ScreenshotSource.shared) { $0[.screenshot].isOn },
     ]
 
     private func applySources() {
@@ -90,6 +93,7 @@ final class IslandController {
         rebuildWindows()
         applySources()
         scheduleFullScreenCheck()
+        startMagnet()
     }
 
     func stop() {
@@ -100,6 +104,7 @@ final class IslandController {
         fullScreenTask?.cancel()
         rebuildTask?.cancel()
         removeOutsideClickMonitor()
+        stopMagnet()
         KeyboardShortcuts.disable(KeyboardShortcuts.Name.islandShortcuts)
         for entry in entries { entry.source.stop() }
         IslandCenter.shared.removeAll()
@@ -173,6 +178,52 @@ final class IslandController {
         if case .expanded(let id) = IslandCenter.shared.state, windows[id] == nil {
             IslandCenter.shared.collapse()
         }
+    }
+
+    // MARK: - Magnet
+
+    /// Watches the pointer near the top of each screen so the island can swell toward it.
+    /// Only a distance is worked out per move, and the island redraws only when it crosses a step.
+    private func startMagnet() {
+        guard magnetMonitors.isEmpty else { return }
+        let handler: (NSEvent) -> Void = { _ in
+            MainActor.assumeIsolated { IslandController.shared.updatePull() }
+        }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: handler) {
+            magnetMonitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { event in
+            handler(event)
+            return event
+        }) {
+            magnetMonitors.append(local)
+        }
+    }
+
+    private func stopMagnet() {
+        for monitor in magnetMonitors { NSEvent.removeMonitor(monitor) }
+        magnetMonitors = []
+        IslandCenter.shared.pull = [:]
+    }
+
+    private func updatePull() {
+        guard config.magnetic, !IslandCenter.shared.isExpanded else {
+            if !IslandCenter.shared.pull.isEmpty { IslandCenter.shared.pull = [:] }
+            return
+        }
+        let pointer = NSEvent.mouseLocation
+        var next: [CGDirectDisplayID: Double] = [:]
+        for (id, window) in windows {
+            let frame = window.model.geometry.screenFrame
+            guard frame.contains(pointer) || abs(pointer.y - frame.maxY) < 2 else { continue }
+            let anchor = CGPoint(x: frame.midX, y: frame.maxY - window.model.geometry.barHeight / 2)
+            let distance = hypot(pointer.x - anchor.x, (pointer.y - anchor.y) * 1.6)
+            let reach: Double = 190
+            let value = max(0, 1 - distance / reach)
+            let stepped = (value * 8).rounded() / 8
+            if stepped > 0 { next[id] = stepped }
+        }
+        if next != IslandCenter.shared.pull { IslandCenter.shared.pull = next }
     }
 
     /// Whether the island is drawn on this display.

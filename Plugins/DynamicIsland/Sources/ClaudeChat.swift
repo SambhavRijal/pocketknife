@@ -8,6 +8,10 @@ struct ChatMessage: Identifiable, Equatable {
     let id = UUID()
     var role: Role
     var text: String
+    /// A picture sent with the message (a screenshot, the screen, a copied image).
+    var imagePath: String? = nil
+    /// Things Claude did on the Mac for this reply.
+    var actions: [String] = []
 }
 
 /// A conversation with Claude from the island. It talks to the Anthropic API when an API key is
@@ -35,10 +39,11 @@ final class ClaudeChat {
     private(set) var messages: [ChatMessage] = []
     private(set) var isReplying = false
     private(set) var hasAPIKey: Bool
+    /// A picture that goes with the next message.
+    private(set) var attachment: URL?
+    private(set) var isCapturingScreen = false
     var errorText: String?
     var draft = ""
-    /// True while the chat is on screen, so moving the pointer away doesn't close it mid-sentence.
-    var isOpen = false
 
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var process: Process?
@@ -48,10 +53,13 @@ final class ClaudeChat {
         UserDefaults.standard.string(forKey: "island.claude.model") ?? "claude-sonnet-5-5"
     }
 
-    private static let systemPrompt = """
-    You live in the Dynamic Island at the top of the user's Mac screen. Answer briefly and \
-    clearly, in plain text: short paragraphs or simple lists, no headings, no tables.
-    """
+    private static var systemPrompt: String {
+        """
+        You live in the Dynamic Island at the top of the user's Mac screen. Answer briefly and \
+        clearly, in plain text: short paragraphs or simple lists, no headings, no tables.
+
+        """ + IslandAgent.instructions
+    }
 
     private init() {
         hasAPIKey = Keychain.read() != nil
@@ -79,13 +87,55 @@ final class ClaudeChat {
 
     // MARK: - Talking
 
+    /// Opens the chat on the island and sends `text`.
+    func ask(_ text: String) {
+        IslandCenter.shared.expand(panel: .claude)
+        send(text)
+    }
+
+    func attach(_ url: URL) {
+        attachment = url
+        errorText = nil
+    }
+
+    func clearAttachment() { attachment = nil }
+
+    /// Takes a picture of the screen (the island hides from it) and attaches it, so Claude can
+    /// see what you're looking at. Needs Screen Recording permission for Pocketknife.
+    func lookAtScreen() {
+        guard !isCapturingScreen else { return }
+        isCapturingScreen = true
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("island-screen-\(UUID().uuidString).jpg")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-t", "jpg", url.path]
+        process.terminationHandler = { _ in
+            Task { @MainActor in
+                let chat = ClaudeChat.shared
+                chat.isCapturingScreen = false
+                if FileManager.default.fileExists(atPath: url.path) {
+                    chat.attach(url)
+                } else {
+                    chat.errorText = "Couldn't capture the screen. Allow Pocketknife in Screen Recording settings."
+                }
+            }
+        }
+        do { try process.run() } catch {
+            isCapturingScreen = false
+            errorText = "Couldn't capture the screen."
+        }
+    }
+
     func send(_ text: String? = nil) {
-        let prompt = (text ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        var prompt = (text ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        if prompt.isEmpty, attachment != nil { prompt = "What's this? Tell me what's useful to know." }
         guard !prompt.isEmpty, !isReplying else { return }
         if text == nil { draft = "" }
         errorText = nil
         let continuing = !messages.isEmpty
-        messages.append(ChatMessage(role: .user, text: prompt))
+        let image = attachment
+        attachment = nil
+        messages.append(ChatMessage(role: .user, text: prompt, imagePath: image?.path))
         let history = messages
         messages.append(ChatMessage(role: .assistant, text: ""))
         isReplying = true
@@ -94,7 +144,7 @@ final class ClaudeChat {
         case .api:
             task = Task { await self.streamFromAPI(history) }
         case .claudeCode(let path):
-            task = Task { await self.runClaudeCode(path, prompt: prompt, continuing: continuing) }
+            task = Task { await self.runClaudeCode(path, prompt: prompt, image: image, continuing: continuing) }
         case .unavailable:
             fail("Add an API key, or install Claude Code, to chat with Claude.")
         }
@@ -145,7 +195,7 @@ final class ClaudeChat {
             "max_tokens": 1500,
             "stream": true,
             "system": Self.systemPrompt,
-            "messages": history.map { ["role": $0.role.rawValue, "content": $0.text] },
+            "messages": history.map(Self.apiMessage),
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
@@ -179,6 +229,16 @@ final class ClaudeChat {
         }
     }
 
+    private static func apiMessage(_ message: ChatMessage) -> [String: Any] {
+        guard let path = message.imagePath, let data = ImageTools.jpeg(URL(fileURLWithPath: path)) else {
+            return ["role": message.role.rawValue, "content": message.text]
+        }
+        return ["role": message.role.rawValue, "content": [
+            ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data.base64EncodedString()]],
+            ["type": "text", "text": message.text],
+        ]]
+    }
+
     private static func apiError(_ data: Data) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let error = object["error"] as? [String: Any] else { return nil }
@@ -195,15 +255,26 @@ final class ClaudeChat {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    private func runClaudeCode(_ path: String, prompt: String, continuing: Bool) async {
+    private func runClaudeCode(_ path: String, prompt: String, image: URL?, continuing: Bool) async {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let folder = support.appendingPathComponent("Pocketknife/Island/Claude", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
+        // A picture goes in the chat's own folder, where Claude Code may read it.
+        var prompt = prompt
+        var allowRead: [String] = []
+        if let image, let data = ImageTools.jpeg(image) {
+            let name = "image-\(UUID().uuidString.prefix(8)).jpg"
+            if (try? data.write(to: folder.appendingPathComponent(name))) != nil {
+                prompt = "Look at the image file ./\(name) first.\n\n" + prompt
+                allowRead = ["--allowedTools", "Read"]
+            }
+        }
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         // Its own folder, so --continue picks up this chat and nothing else.
-        process.arguments = (continuing ? ["--continue"] : []) + ["-p", Self.systemPrompt + "\n\n" + prompt]
+        process.arguments = (continuing ? ["--continue"] : []) + allowRead + ["-p", Self.systemPrompt + "\n\n" + prompt]
         process.currentDirectoryURL = folder
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (environment["PATH"] ?? "")
@@ -260,8 +331,11 @@ final class ClaudeChat {
             if last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 messages.removeLast()
             } else {
-                messages[messages.count - 1].text = last.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                announceIfClosed(messages[messages.count - 1].text)
+                var text = last.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let done = IslandAgent.runActions(in: &text)
+                messages[messages.count - 1].text = text.isEmpty ? "Done." : text
+                messages[messages.count - 1].actions = done
+                announceIfClosed(done.isEmpty ? messages[messages.count - 1].text : done.joined(separator: " · "))
             }
         }
     }

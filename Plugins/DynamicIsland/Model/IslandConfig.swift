@@ -6,6 +6,7 @@ import SwiftUI
 enum ActivityKind: String, CaseIterable, Codable, Identifiable {
     case nowPlaying, volumeHUD, brightnessHUD, charging, lowBattery, bluetooth, timer
     case microphone, camera, calendar, shelf, download, notification, runaway, inbox
+    case clipboard, screenshot
 
     var id: String { rawValue }
 
@@ -26,6 +27,8 @@ enum ActivityKind: String, CaseIterable, Codable, Identifiable {
         case .notification: "Notifications (beta)"
         case .runaway: "Runaway App Alert"
         case .inbox: "Scripts, Shortcuts & AI Agents"
+        case .clipboard: "Smart Clipboard"
+        case .screenshot: "Screenshots"
         }
     }
 
@@ -46,6 +49,8 @@ enum ActivityKind: String, CaseIterable, Codable, Identifiable {
         case .notification: "Mirrors notification banners in the island. Needs Accessibility."
         case .runaway: "Flags an app that keeps a CPU core busy for minutes, with Quit."
         case .inbox: "Messages from scripts, Shortcuts and coding agents like Claude Code."
+        case .clipboard: "Reacts to what you copy: colour swatches and formats, sums answered, links, Explain and Fix for text, Copy Text from images."
+        case .screenshot: "Every screenshot pops up with Copy Text, Ask Claude and Shelf."
         }
     }
 
@@ -66,6 +71,8 @@ enum ActivityKind: String, CaseIterable, Codable, Identifiable {
         case .notification: "bell.badge.fill"
         case .runaway: "flame.fill"
         case .inbox: "sparkles"
+        case .clipboard: "doc.on.clipboard.fill"
+        case .screenshot: "camera.viewfinder"
         }
     }
 
@@ -83,13 +90,15 @@ enum ActivityKind: String, CaseIterable, Codable, Identifiable {
         case .notification: .red
         case .runaway: .red
         case .inbox: .purple
+        case .clipboard: .teal
+        case .screenshot: .white
         }
     }
 
     /// Short alerts that go away on their own.
     var isTransient: Bool {
         switch self {
-        case .volumeHUD, .brightnessHUD, .charging, .bluetooth, .notification, .inbox: true
+        case .volumeHUD, .brightnessHUD, .charging, .bluetooth, .notification, .inbox, .clipboard, .screenshot: true
         default: false
         }
     }
@@ -98,6 +107,8 @@ enum ActivityKind: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .volumeHUD, .brightnessHUD: 1.5
         case .notification, .inbox: 5
+        case .clipboard: 4
+        case .screenshot: 8
         default: 3
         }
     }
@@ -249,7 +260,7 @@ enum FullScreenRule: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ExpandedPanel: String, Codable, CaseIterable, Identifiable {
-    case nowPlaying, timers, shelf, calendar, activities, claude
+    case nowPlaying, timers, shelf, calendar, activities, claude, notes, mirror
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -259,6 +270,8 @@ enum ExpandedPanel: String, Codable, CaseIterable, Identifiable {
         case .calendar: "Calendar"
         case .activities: "Activities"
         case .claude: "Ask Claude"
+        case .notes: "Notes"
+        case .mirror: "Mirror"
         }
     }
     var symbol: String {
@@ -269,6 +282,8 @@ enum ExpandedPanel: String, Codable, CaseIterable, Identifiable {
         case .calendar: "calendar"
         case .activities: "list.bullet"
         case .claude: "sparkle"
+        case .notes: "note.text"
+        case .mirror: "person.crop.square"
         }
     }
 }
@@ -293,9 +308,9 @@ enum IslandPreset: String, CaseIterable, Identifiable {
     /// Kinds switched on by this preset.
     var kinds: Set<ActivityKind> {
         switch self {
-        case .minimal: [.nowPlaying, .volumeHUD, .charging, .lowBattery, .timer]
+        case .minimal: [.nowPlaying, .volumeHUD, .charging, .lowBattery, .timer, .clipboard, .screenshot]
         case .balanced: [.nowPlaying, .volumeHUD, .charging, .lowBattery, .timer,
-                         .bluetooth, .microphone, .camera, .calendar, .shelf, .download]
+                         .bluetooth, .microphone, .camera, .calendar, .shelf, .download, .clipboard, .screenshot]
         case .everything: Set(ActivityKind.allCases)
         case .custom: []
         }
@@ -406,6 +421,10 @@ struct IslandConfig: Codable, Equatable {
     var smallNotchWidth: Double = 160
     var smallNotchHeight: Double = 28
     var textScale: Double = 1
+    /// The island swells as the pointer approaches.
+    var magnetic = true
+    /// Timers and downloads draw their progress around the island's outline.
+    var outlineProgress = true
     var glow = false
     var motion: MotionStyle = .smooth
     var shadow = true
@@ -491,7 +510,7 @@ struct IslandConfig: Codable, Equatable {
         case shadow, rest, openTrigger, hoverDelay, closeDelay, clickOutsideCloses, swipeToDismiss
         case swipeToSwitch, hapticOnOpen, displays, fullScreen, hideFromCapture, panelOrder, hiddenPanels
         case defaultPanel, nowPlaying, hud, battery, bluetooth, timer, notifications, calendar, shelf
-        case downloads, runaway, inbox
+        case downloads, runaway, inbox, magnetic, outlineProgress
     }
 
     init(from decoder: Decoder) throws {
@@ -518,5 +537,6 @@ struct IslandConfig: Codable, Equatable {
         read(.bluetooth, &bluetooth); read(.timer, &timer); read(.notifications, &notifications)
         read(.calendar, &calendar); read(.shelf, &shelf); read(.downloads, &downloads)
         read(.runaway, &runaway); read(.inbox, &inbox)
+        read(.magnetic, &magnetic); read(.outlineProgress, &outlineProgress)
     }
 }

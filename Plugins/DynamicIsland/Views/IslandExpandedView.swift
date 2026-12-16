@@ -26,6 +26,8 @@ struct IslandExpandedView: View {
                 case .calendar: CalendarPanel()
                 case .activities: ActivitiesPanel()
                 case .claude: ClaudePanel()
+                case .notes: NotesPanel()
+                case .mirror: MirrorPanel()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -45,7 +47,7 @@ struct IslandExpandedView: View {
             case .timers: settings.isOn(.timer)
             case .shelf: settings.isOn(.shelf)
             case .calendar: settings.isOn(.calendar) && CalendarSource.shared.status == .running
-            case .activities, .claude: true
+            case .activities, .claude, .notes, .mirror: true
             }
         }
         return panels.isEmpty ? [.activities] : panels
@@ -639,23 +641,36 @@ struct ActivitiesPanel: View {
                     .foregroundStyle(.white.opacity(0.55))
             }
             ForEach(items) { activity in
-                HStack(spacing: 10) {
-                    GlyphView(glyph: activity.leading)
-                        .frame(width: 26)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(activity.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                        if let subtitle = activity.subtitle {
-                            Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 10) {
+                        GlyphView(glyph: activity.leading, scale: 1.25)
+                            .frame(width: 34, height: 34)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.08)))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(activity.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            if let subtitle = activity.subtitle {
+                                Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
+                            }
                         }
+                        Spacer(minLength: 6)
+                        IslandIconButton(symbol: "xmark", size: 10, help: "Dismiss") { center.end(id: activity.id) }
                     }
-                    Spacer(minLength: 6)
-                    ForEach(activity.actions) { action in
-                        IslandChip(title: action.title, symbol: action.symbol, prominent: action.isProminent) {
-                            action.run()
+                    // Actions get their own line, so the title is never squeezed.
+                    if !activity.actions.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(activity.actions) { action in
+                                    IslandChip(title: action.title, symbol: action.symbol, prominent: action.isProminent) {
+                                        action.run()
+                                    }
+                                }
+                            }
                         }
+                        .padding(.leading, 44)
                     }
-                    IslandIconButton(symbol: "xmark", size: 10, help: "Dismiss") { center.end(id: activity.id) }
                 }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.06)))
             }
         }
     }

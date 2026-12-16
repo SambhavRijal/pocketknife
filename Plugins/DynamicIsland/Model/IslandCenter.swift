@@ -25,6 +25,10 @@ final class IslandCenter {
     var selectedPanel: ExpandedPanel?
     /// Set by swiping or tapping a bubble: this activity stays in the main spot.
     private(set) var pinnedID: String?
+    /// How close the pointer is to the island on each display, 0 (far) to 1 (touching), in steps.
+    var pull: [CGDirectDisplayID: Double] = [:]
+    /// Panels that are being typed into keep the island open when the pointer leaves.
+    var holdOpen = 0
     /// The display shown files are being dragged over.
     var dropTargetDisplay: CGDirectDisplayID?
 

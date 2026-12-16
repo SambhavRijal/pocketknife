@@ -158,6 +158,8 @@ struct IslandSettingsView: View {
                 ForEach(RestAccessory.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Soft glow in the album's colour", isOn: $settings.config.glow)
+            Toggle("Magnetic: swells as the pointer comes near", isOn: $settings.config.magnetic)
+            Toggle("Timers and downloads trace their progress around the island", isOn: $settings.config.outlineProgress)
             Toggle("Shadow when open", isOn: $settings.config.shadow)
         } header: {
             sectionHeader("Look", reset: .look)
@@ -514,6 +516,12 @@ struct KindOptionsView: View {
         case .inbox:
             Toggle("Open the island when a message arrives", isOn: $settings.config.inbox.autoExpand)
             InboxHelp()
+        case .clipboard:
+            Text("Copies from password managers are never shown. Text from images is read on this Mac; nothing is uploaded unless you ask Claude.")
+                .font(.caption).foregroundStyle(.secondary)
+        case .screenshot:
+            Text("Watches \(ScreenshotSource.screenshotFolder.path). Copy Text reads the screenshot on this Mac.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

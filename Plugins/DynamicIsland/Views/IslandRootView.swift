@@ -21,6 +21,7 @@ struct IslandRootView: View {
         var width: CGFloat
         var peek: Bool
         var bubbles: [String]
+        var height: CGFloat
     }
 
     var body: some View {
@@ -36,7 +37,7 @@ struct IslandRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(animation(config, expanded: layout.expanded), value: AnimationKey(
             expanded: layout.expanded, primaryID: layout.primary?.id, width: layout.width,
-            peek: layout.peek, bubbles: layout.bubbles.map(\.id)))
+            peek: layout.peek, bubbles: layout.bubbles.map(\.id), height: layout.height))
         .onDisappear {
             openTask?.cancel()
             closeTask?.cancel()
@@ -57,6 +58,20 @@ struct IslandRootView: View {
             .contentShape(shape)
             .shadow(color: .black.opacity(layout.expanded && config.shadow ? 0.45 : 0), radius: 18, y: 8)
             .shadow(color: glowColor(layout, config), radius: 14)
+            .overlay {
+                // The island's own outline becomes the progress bar for timers and downloads.
+                if !layout.expanded, config.outlineProgress, let primary = layout.primary,
+                   let tint = Self.progressTint(primary.trailing) {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        shape
+                            .trim(from: 0, to: Self.progress(of: primary, at: context.date))
+                            .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                            .shadow(color: tint.opacity(0.8), radius: 4)
+                            .animation(.linear(duration: 1), value: Self.progress(of: primary, at: context.date))
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 if !layout.expanded, !layout.bubbles.isEmpty {
                     bubbles(layout)
@@ -200,7 +215,7 @@ struct IslandRootView: View {
             closeTask?.cancel()
             closeTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, !isDropTargeted, !ClaudeChat.shared.isOpen else { return }
+                guard !Task.isCancelled, !isDropTargeted, IslandCenter.shared.holdOpen == 0 else { return }
                 IslandCenter.shared.collapse()
             }
         }
@@ -216,6 +231,29 @@ struct IslandRootView: View {
         case .snappy: return .spring(response: 0.26, dampingFraction: 0.92)
         case .reduced: return .easeInOut(duration: 0.18)
         case .none: return nil
+        }
+    }
+
+    private static func progressTint(_ glyph: IslandGlyph) -> Color? {
+        switch glyph {
+        case .countdown(_, let color), .ring(_, let color): color
+        default: nil
+        }
+    }
+
+    /// 0…1 for a countdown (time used since it started) or a progress ring.
+    private static func progress(of activity: IslandActivity, at now: Date) -> CGFloat {
+        switch activity.trailing {
+        case .ring(let fraction, _):
+            return CGFloat(min(1, max(0, fraction)))
+        case .countdown(let end, _):
+            // A timer knows its full length; anything else counts from when it appeared.
+            let total = TimerSource.shared.timers.first { $0.endDate == end }?.duration
+                ?? end.timeIntervalSince(activity.started)
+            guard total > 0 else { return 1 }
+            return CGFloat(min(1, max(0, 1 - end.timeIntervalSince(now) / total)))
+        default:
+            return 0
         }
     }
 
@@ -285,7 +323,9 @@ private struct Layout {
 
         let base = isPill ? (max(26, geometry.barHeight - 4) * pillSize).rounded() : barHeight
         peek = isHovering && !expanded && config.openTrigger != .shortcut
-        height = base + (peek ? 3 : 0)
+        // Magnetic: the island swells a little as the pointer comes near, before you touch it.
+        let pull = expanded || peek || !config.magnetic ? 0 : CGFloat(center.pull[display.displayID] ?? 0)
+        height = base + (peek ? 3 : 0) + (4 * pull).rounded()
         let hasRest = config.rest != .none && !isPill
         // An idle pill on displays without a notch, so the island can be found and opened there.
         let pillIdle = isPill && !standAside && config.pillAtRest
@@ -327,7 +367,7 @@ private struct Layout {
         } else {
             body = isPill ? 0 : notchWidth
         }
-        width = (body + (peek ? 12 : 0) + 2 * topRadius).rounded()
+        width = (body + (peek ? 12 : 0) + 18 * pull + 2 * topRadius).rounded()
 
         // A pill (or the stand-aside drop-down) only exists while something is live.
         let pillHasSomething = expanded || primary != nil || showsRest

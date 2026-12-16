@@ -47,6 +47,10 @@ enum IslandSamples {
             sample(.symbol("flame.fill", .red), .text("180%", .red), "Sample app is using a lot of CPU")
         case .inbox:
             sample(.symbol("sparkles", .purple), .symbol("bell.fill", .purple), "Claude Code", "Needs your input")
+        case .clipboard:
+            sample(.symbol("circle.fill", .orange), .text("#FF8800", .white), "Colour #FF8800", "rgb(255, 136, 0)")
+        case .screenshot:
+            sample(.symbol("camera.viewfinder", .white), .symbol("text.viewfinder", .white), "Screenshot", "Copy Text · Ask Claude · Shelf")
         }
     }
 }
