@@ -122,11 +122,32 @@ struct LineAnalyser {
                 self.rect.size.width = cells[end - 1].x1 - self.rect.minX
             }
         }
+        endBeforeBadge()
         let wide = cells.filter { ScreenReader.isCJK($0.character) }.map { $0.x1 - $0.x0 }.sorted()
         isCJK = wide.count * 2 > cells.count
         hasCJK = wide.count * 4 > cells.count
         em = hasCJK ? wide[wide.count / 2] : rect.height * 0.8
         levelOut()
+    }
+
+    /// The edge of a badge can be taken for the last letter of the name in front of it. Unlike a
+    /// letter it is filled for the whole height of the line.
+    private mutating func endBeforeBadge() {
+        guard cells.count > 2, cells.allSatisfy({ $0.background.distance(to: base) <= 20 }) else { return }
+        let from = Int(cells[cells.count - 1].x0) - Int(rect.height * 0.5), to = min(frame.width - 1, Int(rect.maxX) + 4)
+        let y0 = Int32(rect.minY), y1 = Int32(rect.maxY)
+        var run = 0
+        for x in max(Int(cells[0].x1), from)..<max(from, to) {
+            let i = (Int(rect.midY) * frame.width + x) * 4, c = [frame.bgra[i], frame.bgra[i + 1], frame.bgra[i + 2]]
+            let isFilled = PixelColor((c[0], c[1], c[2])).distance(to: base) > 100 && frame.bgra.withUnsafeBufferPointer { lt_column_is($0.baseAddress, across, Int32(x), y0, y1, c, 24) != 0 }
+            run = isFilled ? run + 1 : 0
+            guard run == 3 else { continue }
+            let end = CGFloat(x - 5)
+            while cells.count > 1, (cells[cells.count - 1].x0 + cells[cells.count - 1].x1) / 2 > end { cells.removeLast() }
+            if cells[cells.count - 1].x1 > end { cells[cells.count - 1].x1 = end; cells[cells.count - 1].colors = look(cells[cells.count - 1].x0, end) }
+            rect.size.width = min(rect.width, end - rect.minX)
+            return
+        }
     }
 
     /// A footnote or a big number in front makes the box of a line much taller than its letters.
