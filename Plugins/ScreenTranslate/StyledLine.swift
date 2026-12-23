@@ -11,6 +11,8 @@ struct StyledLine {
     var limits: CGRect
     var background: PixelColor
     var sample: (text: String, rect: CGRect)
+    /// How wide its characters are, when it has enough of them to tell.
+    var em: CGFloat = 0
 }
 
 /// Looks at the pixels behind every recognised character. Text recognition only gives letters: it
@@ -59,13 +61,20 @@ struct LineAnalyser {
     init(frame: CapturedFrame, rect: CGRect, candidate: VNRecognizedText, place: (CGRect) -> CGRect) {
         self.frame = frame
         across = Int32(frame.width * 4)
-        self.rect = rect.integral.intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+        self.rect = Self.withoutBorder(rect.integral.intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height)), frame)
         // Between lines there is only background, so look a little further than the letters.
         let bytes = frame.bgra, own = self.rect, across = across
         let y0 = max(0, Int(own.minY) - 3), y1 = min(frame.height, Int(own.maxY) + 3)
         base = PixelColor(bytes.withUnsafeBufferPointer {
             lt_cell($0.baseAddress, across, Int32(own.minX), Int32(y0), Int32(own.width), Int32(y1 - y0), nil, 0)
         }.bg)
+        // Heavy letters can cover more than what is behind them. Right above and below there are none.
+        let edges = bytes.withUnsafeBufferPointer { p in
+            [y0, y1 - 2].map { PixelColor(lt_cell(p.baseAddress, across, Int32(own.minX), Int32($0), Int32(own.width), 2, nil, 0).bg) }
+        }
+        if edges[0].distance(to: base) > 60, edges[1].distance(to: edges[0]) < 20, bytes.withUnsafeBufferPointer({ p in
+            [y0, y1 - 1].allSatisfy { lt_row_share(p.baseAddress, across, Int32($0), Int32(own.minX), Int32(own.maxX), edges[0].bytes, 24) > 85 }
+        }) { base = edges[0] }
         var color = base.bytes
         // Another row of tags can follow after a small gap, so look for the gap.
         let away = stride(from: 0.2, through: 0.6, by: 0.05).map { Int(own.height * $0) }
@@ -108,6 +117,37 @@ struct LineAnalyser {
         em = hasCJK ? wide[wide.count / 2] : rect.height * 0.8
     }
 
+    /// The outline of a button can be read along with its label. It isn't part of the text.
+    private static func withoutBorder(_ r: CGRect, _ frame: CapturedFrame) -> CGRect {
+        let across = Int32(frame.width * 4), h = r.height
+        guard h > 16, r.width > h, r.minX > 4, r.minY > 5, r.maxX < CGFloat(frame.width) - 4, r.maxY < CGFloat(frame.height) - 5 else { return r }
+        return frame.bgra.withUnsafeBufferPointer { p in
+            // The empty row just inside of it tells the colour of the button.
+            let base = lt_cell(p.baseAddress, across, Int32(r.minX), Int32(r.minY), Int32(r.width), Int32(h), nil, 0).bg
+            let color = [base.0, base.1, base.2]
+            func filled(_ y: CGFloat) -> Bool { lt_row_share(p.baseAddress, across, Int32(y), Int32(r.minX + h * 0.4), Int32(r.maxX - h * 0.4), color, 40) < 10 }
+            func isEmpty(_ y: CGFloat) -> Bool { lt_row_share(p.baseAddress, across, Int32(y), Int32(r.minX + h * 0.4), Int32(r.maxX - h * 0.4), color, 24) > 98 }
+            let reach = (h * 0.25).rounded()
+            guard let top = stride(from: r.minY + reach, to: r.minY - 5, by: -1).first(where: filled), let bottom = stride(from: r.maxY - reach, to: r.maxY + 5, by: 1).first(where: filled),
+                  isEmpty(top + 3), isEmpty(bottom - 3) else { return r }
+            // Only a thin line is an outline. Without one that is simply where the tag ends.
+            func pixel(_ y: CGFloat) -> PixelColor { let i = (Int(min(CGFloat(frame.height - 1), max(0, y))) * frame.width + Int(r.midX)) * 4; return PixelColor((p[i], p[i + 1], p[i + 2])) }
+            guard pixel(top).distance(to: pixel(top - 8)) > 40, pixel(bottom).distance(to: pixel(bottom + 8)) > 40 else { return r }
+            // The upper edge runs from corner to corner, so the sides are further out than its ends.
+            func isEdge(_ x: CGFloat) -> Bool { let i = (Int(top) * frame.width + Int(x)) * 4; return PixelColor((p[i], p[i + 1], p[i + 2])).distance(to: pixel(top)) < 60 }
+            var low = r.midX, high = r.midX
+            while low > max(1, r.minX - h), isEdge(low - 1) { low -= 1 }
+            while high < min(CGFloat(frame.width) - 2, r.maxX + h), isEdge(high + 1) { high += 1 }
+            func isLine(_ x: CGFloat) -> Bool { (x <= low + 1 || x >= high - 1) && lt_column_is(p.baseAddress, across, Int32(x), Int32(r.midY - h * 0.3), Int32(r.midY + h * 0.3), color, 40) == 0 }
+            func isClear(_ x: CGFloat) -> Bool { lt_column_is(p.baseAddress, across, Int32(x), Int32(r.midY - h * 0.3), Int32(r.midY + h * 0.3), color, 24) != 0 }
+            var x0 = r.minX, x1 = r.maxX
+            if let line = stride(from: x0 - 4, to: x0 + h * 0.3, by: 1).first(where: isLine), let clear = stride(from: line, to: line + 8, by: 1).first(where: isClear) { x0 = max(x0, clear + 1) }
+            if let line = stride(from: x1 + 3, to: x1 - h * 0.3, by: -1).first(where: isLine), let clear = stride(from: line, to: line - 8, by: -1).first(where: isClear) { x1 = min(x1, clear) }
+            let y0 = max(r.minY, top + 3), y1 = min(r.maxY, bottom - 2)
+            return x1 - x0 > h && y1 - y0 > h * 0.5 ? CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0) : r
+        }
+    }
+
     /// What a tag that is hardly wider than its text stands on.
     private static func colorAround(_ frame: CapturedFrame, _ r: CGRect, _ color: [UInt8]) -> PixelColor? {
         let limit = Int(r.height * 1.5), y = Int(r.midY), across = Int32(frame.width * 4)
@@ -135,6 +175,17 @@ struct LineAnalyser {
             lt_cell($0.baseAddress, across, Int32(x0), Int32(rect.minY) + edge, Int32(x1 - x0), Int32(rect.height) - edge * 2, base.bytes, Int32(frame.height))
         }
         guard PixelColor(whole.bg).distance(to: base) > 20, rect.height > 10 else { return whole }
+        // The same for a single heavy letter: a highlight would leave no empty column beside it.
+        if PixelColor(whole.fg).distance(to: base) < 40, frame.bgra.withUnsafeBufferPointer({ p in
+            [Int(x0) - 3...Int(x0) + 2, Int(x1) - 3...Int(x1) + 2].contains { $0.contains { x in
+                x >= 0 && x < frame.width && lt_column_is(p.baseAddress, across, Int32(x), Int32(max(0, rect.minY - 1)), Int32(min(CGFloat(frame.height), rect.maxY + 1)), base.bytes, 24) != 0
+            } }
+        }) {
+            var turned = whole
+            (turned.bg, turned.fg) = (whole.fg, whole.bg)
+            turned.ink = whole.area - whole.ink
+            return turned
+        }
         // A highlight can be lower than its line. What shows above and below isn't part of it.
         let inset = Int32(rect.height * 0.25)
         var inner = frame.bgra.withUnsafeBufferPointer {
@@ -784,7 +835,8 @@ let isCount = own.count == 1 && cells.count > 1 && cells.contains { "0123456789"
         let right = own.last!.style == nil ? own.last!.picture.maxX : own.last!.x1
         let best = own.max { $0.style == nil ? $1.style != nil : $1.style != nil && $0.text.count < $1.text.count }!
         return StyledLine(pieces: pieces(own), rect: CGRect(x: own.first!.x0, y: rect.minY, width: right - own.first!.x0, height: rect.height),
-                          start: isFirst ? rect.minX : own.first!.x0, limits: limits, background: base, sample: best.style!.sample)
+                          start: isFirst ? rect.minX : own.first!.x0, limits: limits, background: base, sample: best.style!.sample,
+                          em: cells.filter { ScreenReader.isCJK($0.character) }.count > 3 ? em : 0)
     }
 
     private func pieces(_ runs: ArraySlice<Run>) -> [TextPiece] {

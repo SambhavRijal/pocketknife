@@ -16,6 +16,8 @@ struct ScreenTextBlock {
     /// Nothing is drawn outside, for example over an icon in front.
     var limits: CGRect
     var background: PixelColor
+    /// How wide its characters are, 0 when it has too few to tell.
+    var em: CGFloat = 0
     /// BCP-47 code, nil when it can't be told or there are no letters.
     var language: String?
 
@@ -226,6 +228,8 @@ enum ScreenReader {
                 // Raised footnote marks make a line look taller.
                 let isSameSize = abs(r.height - height) < height * (width > height * 15 && r.width > height * 15 ? 0.5 : 0.3)
                 if isTag { return false }
+                // A title and the smaller line under it are two texts.
+                if line.em > 0, block.em > 0, abs(line.em - block.em) > max(line.em, block.em) * 0.13, (line.em < block.em) == (r.height < height), abs(r.height - height) > height * 0.08 { return false }
                 return isSameSize && gap > -height * 0.4 && gap < height * 0.65
                     && (sameLeft || sameCentre) && wasFull
                     && block.limits.maxX > r.maxX && continues(block, line) && !isDivided(last, r, line.background, frame)
@@ -234,7 +238,7 @@ enum ScreenReader {
                 blocks[match].pieces = join(blocks[match].pieces, line.pieces)
                 blocks[match].lines.append(r)
             } else {
-                blocks.append(ScreenTextBlock(pieces: line.pieces, lines: [r], sample: line.sample, lineStart: line.start, limits: line.limits, background: line.background))
+                blocks.append(ScreenTextBlock(pieces: line.pieces, lines: [r], sample: line.sample, lineStart: line.start, limits: line.limits, background: line.background, em: line.em))
             }
         }
         return blocks
@@ -255,9 +259,23 @@ enum ScreenReader {
         var result: [StyledLine] = []
         for line in input.sorted(by: { $0.rect.minX < $1.rect.minX }) {
             guard let own = tag(line) else { result.append(line); continue }
+            // Neither does a name or heading in front of it have to be squeezed.
+            if let name = result.lastIndex(where: { other in
+                guard tag(other) == nil, case .words(_, let style, let spans)? = other.pieces.last?.content, style.highlight == nil, spans.allSatisfy({ $0.style.highlight == nil }) else { return false }
+                return abs(other.rect.midY - line.rect.midY) < line.rect.height * 0.2 && abs(other.rect.height - line.rect.height) < line.rect.height * 0.3
+                    && own.minX >= other.rect.maxX - 2 && own.minX - other.rect.maxX < own.height * 0.6 && other.background.distance(to: line.background) <= 20
+            }), !result.contains(where: { $0.rect.minX > result[name].rect.minX && abs($0.rect.midY - line.rect.midY) < line.rect.height * 0.5 }) {
+                var next = line.pieces
+                next[0].gap = max(0, own.minX - result[name].rect.maxX)
+                let limits = result[name].limits
+                result[name].pieces += next
+                result[name].rect = result[name].rect.union(line.rect)
+                result[name].limits = CGRect(x: limits.minX, y: limits.minY, width: max(limits.maxX, line.limits.maxX) - limits.minX, height: limits.height)
+                continue
+            }
             let before = result.lastIndex { other in
                 guard let r = tag(other) else { return false }
-                return abs(r.midY - own.midY) < own.height * 0.15 && abs(r.height - own.height) < own.height * 0.2
+                return abs(r.midY - own.midY) < own.height * 0.15 && abs(r.height - own.height) < own.height * 0.45
                     && own.minX >= r.maxX && own.minX - r.maxX < own.height * 1.2 && other.background.distance(to: line.background) <= 20
             }
             guard let before, let r = tag(result[before]) else { result.append(line); continue }

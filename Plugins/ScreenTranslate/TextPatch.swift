@@ -77,7 +77,7 @@ final class TextPatch: @unchecked Sendable {
         left = max(0, min(left, Int32(x) - Int32(screen.minX))); right = max(0, min(right, Int32(screen.maxX) - Int32(x + w)))
         // A button or tag is only as wide as it is, so most of its inside may be used.
         var isInside = false
-        if count == 1 {
+        if count == 1, highlights.isEmpty {
             var l: Int32 = 0, r2: Int32 = 0
             lt_free_space(frame.luma, fw, fh, Int32(x), Int32(r.midY - r.height / 6), Int32(w), Int32(r.height / 3), limit, &l, &r2)
             if l > 0, r2 > 0, l < Int32(lineH * 2), r2 < Int32(lineH * 2), abs(l - r2) <= Int32(max(4, lineH / 4)) {
@@ -226,7 +226,7 @@ final class TextPatch: @unchecked Sendable {
     /// The whole translation with the original's colours, highlights and emoji.
     private func compose(_ answers: [String: String?], scale: CGFloat, tracking: CGFloat, padding: CGFloat) -> NSAttributedString {
         let result = NSMutableAttributedString(), size = font.size * scale
-        var weightIndex = 0
+        var weightIndex = 0, lastHighlight: TextStyle.Highlight?
         func attributes(_ style: TextStyle, _ text: String, _ weight: NSFont.Weight, isTag: Bool = false) -> [NSAttributedString.Key: Any] {
             var match = font
             match.weight = weight
@@ -240,22 +240,24 @@ final class TextPatch: @unchecked Sendable {
         }
         for (index, piece) in block.pieces.enumerated() {
             switch piece.content {
-            case .words(let words, let style, let spans):
+            case .words(let words, var style, let spans):
                 let weights = spanWeights[weightIndex..<weightIndex + spans.count + 1].map { $0 }
                 weightIndex += spans.count + 1
                 let text = Self.answer(words, answers) ?? words
+                if scale == 1, padding == 1, spans.isEmpty { style = widened(style, NSAttributedString(string: text, attributes: attributes(style, text, weights[0]))) }
                 if index > 0 {
                     // Keep the space there was, but always at least a word's.
                     let space = NSMutableAttributedString(string: " ", attributes: attributes(style, text, weights[0]))
                     space.removeAttribute(Self.highlightKey, range: NSRange(location: 0, length: 1))
                     // A tag's own margins count as well.
                     var room = piece.gap + (style.highlight?.left ?? 0) * padding
-                    if case .words(_, let before, let inside) = block.pieces[index - 1].content { room += (inside.last?.style ?? before).highlight.map { $0.right * padding } ?? 0 }
+                    if case .words = block.pieces[index - 1].content { room += lastHighlight.map { $0.right * padding } ?? 0 }
                     if room > size * 0.7 || room > piece.gap {
                         space.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: max(0, min(room, size * 3) * scale - size * 0.27), range: NSRange(location: 0, length: 1))
                     }
                     result.append(space)
                 }
+                lastHighlight = spans.last.map(\.style.highlight) ?? style.highlight
                 let part = NSMutableAttributedString(string: text, attributes: attributes(style, text, weights[0], isTag: true))
                 var taken: [NSRange] = []
                 for (i, span) in spans.enumerated() {
@@ -284,6 +286,17 @@ final class TextPatch: @unchecked Sendable {
         return result
     }
 
+    /// A button stays as wide as it was, with a shorter word in the middle of it.
+    private func widened(_ style: TextStyle, _ text: NSAttributedString) -> TextStyle {
+        guard let h = style.highlight else { return style }
+        let width = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text), nil, nil, nil))
+        let extra = (h.rect.width - h.left - h.right - width) / 2
+        guard extra > 0 else { return style }
+        var style = style
+        style.highlight?.left += extra; style.highlight?.right += extra
+        return style
+    }
+
     private static func answer(_ text: String, _ answers: [String: String?]) -> String? { answers[text] ?? nil }
 
     /// Draws the translation where the original stood: same size, same baselines, same fixed edge.
@@ -303,15 +316,18 @@ final class TextPatch: @unchecked Sendable {
         // Room for the end of the last tag.
         var lastTag: TextStyle.Highlight?
         if case .words(_, let style, _)? = block.pieces.last?.content, count == 1 { lastTag = style.highlight }
+        var firstTag: TextStyle.Highlight?
+        if case .words(_, let style, _)? = block.pieces.first?.content, count == 1 { firstTag = style.highlight }
         let pitch = count > 1 ? (block.lines[count - 1].midY - block.lines[0].midY) / CGFloat(count - 1) : 0
         /// From the top of the first line to the lowest place a letter may reach.
         let top = baseline - font.size * 0.9, depth = CGFloat(height) - top
 
         struct Layout { var lines: [CTLine]; var pitch: CGFloat; var scale: CGFloat; var padding: CGFloat; var fits: Bool }
         func layout(_ scale: CGFloat, _ tracking: CGFloat, _ padding: CGFloat, last isLast: Bool) -> Layout {
-            let end = anchor == .left ? (lastTag?.right ?? 0) * scale * padding - (block.pieces.count > 1 || lastTag == nil ? 0 : (lastTag?.left ?? 0) * (1 - scale * padding)) : 0
-            let room = room - end
             let string = compose(answers, scale: scale, tracking: tracking, padding: padding)
+            let ends = [0, string.length - 1].map { (string.attribute(Self.highlightKey, at: $0, effectiveRange: nil) as? HighlightBox)?.value }
+            let end = anchor == .left && lastTag != nil ? (ends[1]?.right ?? 0) * scale * padding - (firstTag?.left ?? 0) + (ends[0]?.left ?? 0) * scale * padding : 0
+            let room = room - end
             let setter = CTTypesetterCreateWithAttributedString(string), total = string.length
             let tight = font.size * scale * 1.22
             // English needs less space between lines than Japanese, which can make room for one more.
@@ -381,8 +397,9 @@ final class TextPatch: @unchecked Sendable {
             c.setShouldSmoothFonts(true)
             let isTags = count == 1 && block.pieces.allSatisfy { if case .words(_, let style, _) = $0.content { style.highlight != nil } else { false } }
             // A smaller tag still starts where the original did.
-            let shift = (highlight?.left ?? 0) * (1 - best.scale * best.padding)
             for (i, line) in best.lines.enumerated() {
+                let first = (CTLineGetGlyphRuns(line) as! [CTRun]).first.flatMap { (CTRunGetAttributes($0) as NSDictionary)[Self.highlightKey] as? HighlightBox }?.value
+                let shift = firstTag.map { $0.left - (first ?? $0).left * best.scale * best.padding } ?? 0
                 let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
                 let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
                 let start: CGFloat
