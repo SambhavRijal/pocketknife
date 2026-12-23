@@ -93,6 +93,7 @@ targets:
     scheme:
       testTargets: []
     sources:
+      - path: PocketknifeKit/UI/PKMotion.swift
       - path: Plugins/KeyboardSounds
         excludes:
           - "Resources/**"
@@ -134,6 +135,7 @@ targets:
     scheme:
       testTargets: []
     sources:
+      - path: PocketknifeKit/UI/PKMotion.swift
       - path: Plugins/RadialMenu
         excludes:
           - "Info.plist"
@@ -171,6 +173,7 @@ targets:
     scheme:
       testTargets: []
     sources:
+      - path: PocketknifeKit/UI/PKMotion.swift
       - path: Plugins/QuickPanel
         excludes:
           - "Info.plist"

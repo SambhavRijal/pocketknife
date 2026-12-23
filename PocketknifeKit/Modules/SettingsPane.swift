@@ -67,7 +67,7 @@ public extension SettingsPane {
         symbol: nil, color: .orange, section: .app, order: 0)
     static let general = SettingsPane(
         id: "general", title: "General",
-        subtitle: "Startup, the cleaning timer and saved Wi-Fi passwords.",
+        subtitle: "Startup, the cleaning timer and saved Wi‑Fi passwords.",
         symbol: "gearshape.fill", color: .gray, section: .app, order: 1)
     static let appearance = SettingsPane(
         id: "appearance", title: "Appearance",

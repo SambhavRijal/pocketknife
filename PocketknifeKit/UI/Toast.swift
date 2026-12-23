@@ -76,6 +76,7 @@ private struct ToastView: View {
     let message: String?
     let symbol: String
     let swatch: Color?
+    @State private var appeared = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -107,6 +108,8 @@ private struct ToastView: View {
         .pkAccent()
         .padding(12) // room for the shadow
         .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+        .scaleEffect(appeared || PKMotion.reduceMotion ? 1 : 0.92, anchor: .top)
         .fixedSize()
+        .onAppear { withAnimation(PKMotion.open) { appeared = true } }
     }
 }

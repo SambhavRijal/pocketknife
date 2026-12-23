@@ -30,13 +30,24 @@ public struct PKCard<Content: View>: View {
 public struct PKDivider: View {
     public init() {}
 
+    // Installed tools are compiled against this type's exact stored properties: don't add any.
     @Environment(\.colorScheme) private var scheme
 
     public var body: some View {
-        Rectangle()
-            .fill(PanelChrome.border(scheme))
-            .frame(height: 0.7)
+        Hairline(color: PanelChrome.border(scheme))
             .padding(.horizontal, 10)
+    }
+}
+
+/// The thinnest line the display can show; anything under one pixel vanishes on a non-Retina one.
+private struct Hairline: View {
+    let color: Color
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle()
+            .fill(color)
+            .frame(height: max(0.7, 1 / displayScale))
     }
 }
 
@@ -161,6 +172,7 @@ public struct PKMiniStat: View {
             Label(title, systemImage: symbol)
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
+                .frame(height: 13)
             Text(value)
                 .font(.system(size: 17, weight: .semibold))
                 .monospacedDigit()
@@ -204,7 +216,7 @@ public struct PKMeter: View {
             }
         }
         .frame(height: height)
-        .animation(.easeOut(duration: 0.3), value: fraction)
+        .animation(PKMotion.shift, value: fraction)
         .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
     }
 }

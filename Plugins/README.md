@@ -49,6 +49,13 @@ If a change to PocketknifeKit would break already-built tools, raise
 `PocketknifeKitInfo.apiVersion` (and `PKKitAPI` in every tool target). Older apps then show
 those tools as needing a Pocketknife update instead of loading them.
 
+Tools are compiled against the exact stored properties of PocketknifeKit's public structs, so
+don't add or remove any there; put new state in a private view inside.
+
+To move like the rest of the app, a tool compiles its own copy of `PocketknifeKit/UI/PKMotion.swift`
+(add it to the target's `sources`, as RadialMenu does) and uses its names instead of raw durations.
+Its own copy, so the tool still loads in a Pocketknife from before PKMotion.
+
 ## Testing a catalog locally
 
 ```sh
