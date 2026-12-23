@@ -165,6 +165,15 @@ enum ScreenReader {
             }
             found.append(line)
         }
+        // One line can be read a little into the next one of the same row, such as a badge after a name.
+        for i in found.indices {
+            let own = found[i].rect
+            let next = found.map(\.rect).filter { other in
+                other.minX > own.minX + own.height && other.minX < own.maxX && other.maxX > own.maxX
+                    && min(own.maxY, other.maxY) - max(own.minY, other.minY) > min(own.height, other.height) * 0.6
+            }.map(\.minX).min()
+            if let next { found[i].rect.size.width = next - own.minX; found[i].isShortened = true }
+        }
         // Looking at every letter takes longer than reading them, so all lines are done at once.
         var parts = [[StyledLine]](repeating: [], count: found.count)
         parts.withUnsafeMutableBufferPointer { parts in
@@ -256,9 +265,19 @@ enum ScreenReader {
                 return abs(other.rect.midY - line.rect.midY) < line.rect.height * 0.2 && abs(other.rect.height - line.rect.height) < line.rect.height * 0.3
                     && own.minX >= other.rect.maxX - 2 && own.minX - other.rect.maxX < own.height * 0.6 && other.background.distance(to: line.background) <= 20
             }), !result.contains(where: { $0.rect.minX > result[name].rect.minX && abs($0.rect.midY - line.rect.midY) < line.rect.height * 0.5 }) {
+                let limits = result[name].limits
+                // One that is in the reader's letters already stays exactly as it is.
+                let isKept = line.pieces.allSatisfy { piece in
+                    if case .words(let text, _, _) = piece.content { return !text.contains(where: isCJK) }
+                    return true
+                }
+                if isKept {
+                    result[name].limits = CGRect(x: limits.minX, y: limits.minY, width: max(result[name].rect.maxX, min(limits.maxX, own.minX - 4)) - limits.minX, height: limits.height)
+                    result.append(line)
+                    continue
+                }
                 var next = line.pieces
                 next[0].gap = max(0, own.minX - result[name].rect.maxX)
-                let limits = result[name].limits
                 result[name].pieces += next
                 result[name].rect = result[name].rect.union(line.rect)
                 result[name].limits = CGRect(x: limits.minX, y: limits.minY, width: max(limits.maxX, line.limits.maxX) - limits.minX, height: limits.height)

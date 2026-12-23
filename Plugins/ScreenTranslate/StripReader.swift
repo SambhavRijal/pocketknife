@@ -7,7 +7,13 @@ struct ReadLine: @unchecked Sendable {
     let text: String, confidence: Float
     /// In pixels of the whole frame, like the boxes of its letters.
     var rect: CGRect
+    /// It was read into the next line of its row, and ends where that starts.
+    var isShortened = false
     let box: (Range<String.Index>) -> CGRect?
+
+    init(text: String, confidence: Float, rect: CGRect, box: @escaping (Range<String.Index>) -> CGRect?) {
+        self.text = text; self.confidence = confidence; self.rect = rect; self.box = box
+    }
 }
 
 /// Recognises the text in one area of a frame. From macOS 15 on it does so in several strips at

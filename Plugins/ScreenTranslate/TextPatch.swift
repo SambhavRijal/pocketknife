@@ -102,7 +102,7 @@ final class TextPatch: @unchecked Sendable {
             anchor = isCentred ? .centre : .left
         } else if !highlights.isEmpty && !isInside {
             anchor = .left // a tag stays where it starts
-        } else if isInside || isMiddle || left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) {
+        } else if isInside || isMiddle || !isBeside && left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) {
             anchor = .centre
         } else if Int(right) < lineH && Int(left) > lineH * 3 && w < lineH * 9 {
             anchor = .right

@@ -112,6 +112,16 @@ struct LineAnalyser {
             }
             index = next
         }
+        // The icon of a badge that follows is no part of this line.
+        if line.isShortened, let first = cells.first, first.background.distance(to: base) <= 20 {
+            var end = cells.count
+            let usual = cells[cells.count / 2].color
+            while end > 1, cells[end - 1].background.distance(to: base) > 40 || cells[end - 1].color.distance(to: usual) > 110 { end -= 1 }
+            if end < cells.count {
+                cells.removeLast(cells.count - end)
+                self.rect.size.width = cells[end - 1].x1 - self.rect.minX
+            }
+        }
         let wide = cells.filter { ScreenReader.isCJK($0.character) }.map { $0.x1 - $0.x0 }.sorted()
         isCJK = wide.count * 2 > cells.count
         hasCJK = wide.count * 4 > cells.count
