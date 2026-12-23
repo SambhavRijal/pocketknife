@@ -454,7 +454,7 @@ struct KeyboardSoundsPanel: View {
                         Label("Play", systemImage: "play.fill")
                             .font(.system(size: 10.5, weight: .semibold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                     .foregroundStyle(Color.accentColor)
                     .help("Hear a short phrase")
                 }) {
@@ -555,7 +555,7 @@ struct KeyboardSoundsPanel: View {
                 .panelCard(cornerRadius: 10)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
         }
         .pkAccent()
         .task {
@@ -602,7 +602,7 @@ struct KeyboardSoundsAudioCard: View {
                             .frame(width: 22, height: 22)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                     .help("Keyboard Sounds settings")
 
                     Toggle("Keyboard Sounds", isOn: $engine.isEnabled)
@@ -669,9 +669,9 @@ private struct SwitchProfileCard: View {
             )
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
+        .animation(PKMotion.hover, value: hovering)
         .help("\(pack.name) · recordings: \(pack.sourceCredit)")
         .accessibilityLabel("\(pack.name), \(pack.profile.title), \(pack.feelLabel)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1191,7 +1191,7 @@ private struct StepButton: View {
                 .background(Circle().fill(Color.primary.opacity(0.07)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .help(help)
     }
 }
@@ -1216,11 +1216,12 @@ private struct KSIcon: View {
 
 private struct KSDivider: View {
     var inset: CGFloat = 54
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.07))
-            .frame(height: 0.7)
+            .frame(height: max(0.7, 1 / displayScale))
             .padding(.leading, inset)
     }
 }
