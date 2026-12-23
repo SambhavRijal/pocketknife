@@ -40,7 +40,7 @@ for DIR in Plugins/*/; do
   CHANGES="$(git rev-list --count "${VERSION_BASELINE}..HEAD" -- "$DIR" 2>/dev/null || echo 0)"
   TOOL_VERSION="$(echo "$BASE" | awk -F. -v n="$CHANGES" '{ printf "%d.%d.%d", $1, $2, $3 + n }')"
   # What's New: the latest commit that changed this tool (subject, then its bullet lines).
-  WHATS_NEW="$(git log -1 --format='%s%n%n%b' -- "$DIR" 2>/dev/null | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+  WHATS_NEW="$(git log -1 --format='%s%n%n%b' -- "$DIR" 2>/dev/null | sed -e '/^Co-Authored-By:/d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
   CHANGED_ON="$(git log -1 --format=%cs -- "$DIR" 2>/dev/null || true)"
   echo "==> $TOOL $TOOL_VERSION"
 
