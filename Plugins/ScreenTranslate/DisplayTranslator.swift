@@ -59,6 +59,8 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
     private var moved: (isUp: Bool, at: DispatchTime)?
     /// The language most of the text was in so far, for labels too short to tell.
     private var mainLanguage: String?
+    /// The first part of a page full of new text was read: next comes all of the rest.
+    private var hasBegun = false
     private var isPresenting = false, needsPresent = false, isCancelled = false
 
     init(options: Options, colorSpace: CGColorSpace, resolve: @escaping Resolver) {
@@ -191,6 +193,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             for s in 0..<n {
                 let hash = frame.hashes[y * n + s]
                 guard hash != 0 else { continue }
+                // Known text without a translation, back on screen.
                 if !seen.contains(hash) || !covered[y * n + s] && textRows.contains(hash) && !tried.contains(Self.key(hash, y)) {
                     isNew[y * n + s] = true
                     top = min(top, y); bottom = y
@@ -198,15 +201,15 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                 }
             }
         }
-        guard bottom >= top else { return nil }
-        // The first part comes quickly; after that, reading all of the rest at once is quickest.
-        let pad = h / 18, band = seen.isEmpty ? h / 3 : h
+        guard bottom >= top else { hasBegun = false; return nil }
+        // The first part comes quickly, and is translated while the rest is read in one go.
+        let pad = h / 18, band = !hasBegun && bottom - top > h * 6 / 10 ? h * 36 / 100 : h
         var y0 = max(0, top - pad), y1 = min(h, bottom + 1 + pad)
         // While the page scrolls up, new text comes in at the bottom: read that first, or it would
         // have to wait for text that is about to leave.
         let isFromBottom = moved.map { $0.isUp && DispatchTime.now().uptimeNanoseconds - $0.at.uptimeNanoseconds < 150_000_000 } ?? false
         if y1 - y0 > band + pad * 2 {
-            if isFromBottom { y0 = max(0, bottom - h / 5 - pad) } else { y1 = min(h, top + band) }
+            if isFromBottom { y0 = max(0, bottom - band) } else { y1 = min(h, top + band) }
         }
         // A paragraph that is partly new is read again from its first line.
         for p in patches where p.visibleRows != nil && p.y < y1 && p.y + p.height > y0 && Self.holds(isNew, p.textRect, frame) {
@@ -238,6 +241,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             return
         }
         isReading = true
+        hasBegun = hasMore
         let known = patches.filter { $0.visibleRows != nil && !$0.isStale }.map { ($0.text, $0.rect) }
         let skipped = Set(results.filter { $0.value == nil }.keys)
         let options = options, main = mainLanguage
@@ -277,13 +281,14 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                     if self.seen.count > 400_000 { self.seen = [] }
                     let start = min(end, max(Int(area.minY), reading.readFrom ?? 0))
                     self.seen.formUnion(frame.hashes[start * n..<end * n])
-                    for y in start..<end {
-                        for hash in frame.hashes[y * n..<(y + 1) * n] where self.textRows.contains(hash) { self.tried.insert(Self.key(hash, y)) }
-                    }
                     for rows in reading.cutOff { self.cutOff.formUnion(frame.hashes[rows.lowerBound * n..<min(frame.height, rows.upperBound) * n]) }
                     isNew = !found.isEmpty || hasMore || end < rows.upperBound
                     if !isNew || !hasMore, !options.readsOnce { self.hasRead = true }
                     self.add(found, from: frame)
+                    // What has no translation now won't get one by reading the same again.
+                    for y in start..<end {
+                        for hash in frame.hashes[y * n..<(y + 1) * n] where self.textRows.contains(hash) { self.tried.insert(Self.key(hash, y)) }
+                    }
                 case .failure(let error):
                     self.failed?(error)
                 }

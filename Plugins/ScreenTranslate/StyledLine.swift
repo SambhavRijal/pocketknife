@@ -58,10 +58,10 @@ struct LineAnalyser {
     /// The line is the label of a tag or button, whose round ends cut into its box.
     private var isTag: Bool
 
-    init(frame: CapturedFrame, rect: CGRect, candidate: VNRecognizedText, place: (CGRect) -> CGRect) {
+    init(frame: CapturedFrame, line: ReadLine) {
         self.frame = frame
         across = Int32(frame.width * 4)
-        self.rect = Self.withoutBorder(rect.integral.intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height)), frame)
+        self.rect = Self.withoutBorder(line.rect.integral.intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height)), frame)
         // Between lines there is only background, so look a little further than the letters.
         let bytes = frame.bgra, own = self.rect, across = across
         let y0 = max(0, Int(own.minY) - 3), y1 = min(frame.height, Int(own.maxY) + 3)
@@ -98,12 +98,11 @@ struct LineAnalyser {
                 return PixelColor((c[0], c[1], c[2])).distance(to: base) > 90 && lt_row_share(p.baseAddress, across, Int32(y), Int32(own.minX + own.height * 0.3), Int32(own.maxX - own.height * 0.3), c, 30) > 96
             }
         }) { foot = CGFloat(row - 1) }
-        let text = candidate.string
+        let text = line.text
         var index = text.startIndex
         while index < text.endIndex {
             let next = text.index(after: index)
-            if !text[index].isWhitespace, let box = try? candidate.boundingBox(for: index..<next)?.boundingBox, box.width > 0 {
-                let r = place(box)
+            if !text[index].isWhitespace, let r = line.box(index..<next), r.width > 0 {
                 let x0 = max(self.rect.minX, r.minX.rounded()), x1 = min(self.rect.maxX, r.maxX.rounded())
                 // 一 ("one") and ー (a long vowel) look the same, but a vowel never follows a Chinese character.
                 let isOne = text[index] == "ー" && cells.last.map { (0x4E00...0x9FFF).contains($0.character.unicodeScalars.first!.value) } == true
@@ -514,7 +513,7 @@ struct LineAnalyser {
             // After a full stop or bracket there is always some space.
             let before = cells[next - 1].character, after = cells[next].character
             guard after.isLetter || after.isNumber || "「『【（(\"“".contains(after), !"・･·.…".contains(before) else { continue }
-            if "、。，．！？）」』】".contains(before), x1 - x0 < em * 0.7 { continue }
+            if "、。，．！？）」』】".contains(before), x1 - x0 < em * 1.1 { continue }
             found[next] = (x0, x1)
         }
         return found

@@ -131,29 +131,12 @@ enum ScreenReader {
                 request.usesLanguageCorrection = false
             }
             try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            StripReader.warmUp(image, isAutomatic ? "auto" : sourceLanguage)
         }
     }
 
     /// Reads one area of a frame. A smaller area is read faster.
     static func read(_ frame: CapturedFrame, area: CGRect, sourceLanguage: String, target: String, main: String?) throws -> Reading {
-        guard let image = frame.cgImage(area) else { return Reading(blocks: []) }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.minimumTextHeight = Float(0.004 * Double(frame.height) / area.height)
-        if sourceLanguage == "auto" {
-            request.automaticallyDetectsLanguage = true
-            request.usesLanguageCorrection = true
-        } else {
-            request.automaticallyDetectsLanguage = false
-            request.recognitionLanguages = [sourceLanguage, "en-US"]
-            request.usesLanguageCorrection = false
-        }
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-
-        let w = area.width, h = area.height
-        func onScreen(_ box: CGRect) -> CGRect {
-            CGRect(x: area.minX + box.minX * w, y: area.minY + (1 - box.maxY) * h, width: box.width * w, height: box.height * h)
-        }
         /// Letters reach the edge, though what was recognised ends a little before it.
         func isCut(_ row: Int, _ rect: CGRect, _ distance: CGFloat) -> Bool {
             guard distance < rect.height * 0.8 else { return false }
@@ -163,12 +146,12 @@ enum ScreenReader {
             }
         }
         var cut: CGFloat?, readFrom: Int?
-        var found: [(CGRect, VNRecognizedText)] = [], cutOff: [Range<Int>] = []
-        for observation in request.results ?? [] {
+        var found: [ReadLine] = [], cutOff: [Range<Int>] = []
+        for line in try StripReader.read(frame, area: area, language: sourceLanguage) {
             // Vision only answers 0.3, 0.5 or 1; a line with an emoji in it is always a 0.3.
-            guard let candidate = observation.topCandidates(1).first, candidate.confidence > 0.25 else { continue }
-            let rect = onScreen(observation.boundingBox)
-            guard rect.width > 6, rect.height > 6, candidate.string.contains(where: \.isLetter) else { continue }
+            guard line.confidence > 0.25 else { continue }
+            let rect = line.rect
+            guard rect.width > 6, rect.height > 6, line.text.contains(where: \.isLetter) else { continue }
             // Text cut off by the edge would be misread; it's read once it's whole.
             let edge: CGFloat = 2
             if rect.minY <= area.minY + edge || isCut(Int(area.minY), rect, rect.minY - area.minY) {
@@ -180,14 +163,14 @@ enum ScreenReader {
                 cut = min(cut ?? rect.minY, rect.minY)
                 continue
             }
-            found.append((rect, candidate))
+            found.append(line)
         }
         // Looking at every letter takes longer than reading them, so all lines are done at once.
         var parts = [[StyledLine]](repeating: [], count: found.count)
         parts.withUnsafeMutableBufferPointer { parts in
             nonisolated(unsafe) let parts = parts, found = found
             DispatchQueue.concurrentPerform(iterations: found.count) { i in
-                parts[i] = LineAnalyser(frame: frame, rect: found[i].0, candidate: found[i].1, place: onScreen).lines()
+                parts[i] = LineAnalyser(frame: frame, line: found[i]).lines()
             }
         }
         let lines = parts.flatMap { $0 }
