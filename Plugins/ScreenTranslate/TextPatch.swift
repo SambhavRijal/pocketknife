@@ -95,8 +95,7 @@ final class TextPatch: @unchecked Sendable {
             let isCentred = rest.contains { abs($0.minX - rest.first!.minX) > block.lineHeight * 0.6 } || abs(block.lines[0].minX - rest.first!.minX) > block.lineHeight * 0.6 && abs(block.lines[0].midX - rest.first!.midX) < block.lineHeight * 0.4
             anchor = isCentred ? .centre : .left
         } else if !highlights.isEmpty && !isInside {
-            // A tag stays where it starts, or ends when there is only room in front of it.
-            anchor = Int(right) < w && left > right * 2 && Int(left) > lineH * 3 && block.pieces.count == 1 ? .right : .left
+            anchor = .left // a tag stays where it starts
         } else if isInside || left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) {
             anchor = .centre
         } else if Int(right) < lineH && Int(left) > lineH * 3 && w < lineH * 9 {
@@ -105,7 +104,7 @@ final class TextPatch: @unchecked Sendable {
             anchor = .left
         }
         let share: Int = isInside ? 85 : 45
-        let growLeft = anchor == .left ? 0 : anchor == .right && !highlights.isEmpty ? max(0, Int(left) - lineH) : Int(left) * (anchor == .right && isBeside ? 80 : share) / 100
+        let growLeft = anchor == .left ? 0 : Int(left) * (anchor == .right && isBeside ? 80 : share) / 100
         let growRight = anchor == .right ? 0 : isOpen && anchor == .left ? max(0, Int(right) - lineH / 2) : Int(right) * (anchor == .left ? max(54, share) : share) / 100
         x -= growLeft; w += growLeft + (highlights.isEmpty ? growRight : isOpen ? growRight : max(0, min(Int(right) - lineH * 6 / 10, Int(right) * 9 / 10))) // tags keep their distance
         indent = count > 1 && anchor == .left ? max(0, block.lines[0].minX - blockLeft) : 0

@@ -67,10 +67,11 @@ struct LineAnalyser {
             lt_cell($0.baseAddress, across, Int32(own.minX), Int32(y0), Int32(own.width), Int32(y1 - y0), nil, 0)
         }.bg)
         var color = base.bytes
-        let away = Int(own.height * 0.6)
+        // Another row of tags can follow after a small gap, so look for the gap.
+        let away = stride(from: 0.2, through: 0.6, by: 0.05).map { Int(own.height * $0) }
         isTag = bytes.withUnsafeBufferPointer { p in
-            [Int(own.minY) - away, Int(own.maxY) + away].allSatisfy {
-                $0 < 0 || $0 >= frame.height || lt_row_share(p.baseAddress, across, Int32($0), Int32(own.minX), Int32(own.maxX), color, 24) < 20
+            [away.map { Int(own.minY) - $0 }, away.map { Int(own.maxY) + $0 }].allSatisfy { rows in
+                rows.contains { $0 < 0 || $0 >= frame.height || lt_row_share(p.baseAddress, across, Int32($0), Int32(own.minX), Int32(own.maxX), color, 24) < 20 }
             }
         }
         if isTag, let around = Self.colorAround(frame, own, color) {
@@ -119,11 +120,10 @@ struct LineAnalyser {
             while x1 < frame.width - 1, x1 - Int(r.maxX) <= limit, isIn(x1) { x1 += 1 }
             guard Int(r.minX) - x0 < limit, x1 - Int(r.maxX) < limit, x0 > 3, x1 < frame.width - 4 else { return nil }
             let left = pixel(x0 - 3, y), right = pixel(x1 + 3, y)
-            let up = max(0, Int(r.minY - r.height * 0.6)), down = min(frame.height - 1, Int(r.maxY + r.height * 0.6))
-            guard left.distance(to: right) < 20 || lt_row_share(p.baseAddress, across, Int32(up), Int32(x0), Int32(x1), right.bytes, 24) > 80,
-                  PixelColor((color[0], color[1], color[2])).distance(to: right) > 40,
-                  max(lt_row_share(p.baseAddress, across, Int32(up), Int32(x0), Int32(x1), right.bytes, 24),
-                      lt_row_share(p.baseAddress, across, Int32(down), Int32(x0), Int32(x1), right.bytes, 24)) > 50 else { return nil }
+            func share(_ y: CGFloat) -> Int32 { lt_row_share(p.baseAddress, across, Int32(min(CGFloat(frame.height - 1), max(0, y))), Int32(x0), Int32(x1), right.bytes, 24) }
+            let away = stride(from: 0.2, through: 0.6, by: 0.05).map { r.height * $0 }
+            let up = away.map { share(r.minY - $0) }.max()!, down = away.map { share(r.maxY + $0) }.max()!
+            guard left.distance(to: right) < 20 || up > 80, PixelColor((color[0], color[1], color[2])).distance(to: right) > 40, max(up, down) > 50 else { return nil }
             return right
         }
     }
@@ -311,8 +311,8 @@ struct LineAnalyser {
             cell.background.distance(to: base) <= 20
                 && ((usual.map { tint(cell, $0) >= 20 || cell.color.distance(to: $0) > 40 && cell.colors.ink * 100 > cell.colors.area * 45 } ?? true) || isCJK && !ScreenReader.isCJK(cell.character))
         }
-        // An icon in front of a number, such as a page beside "1,234件".
-        if cells.count > 2, ScreenReader.isCJK(cells[0].character), cells[1].character.isNumber, blank(between: cells[0], cells[1]) > em * 0.3, likeness(cells[0]) < 0.9 {
+        // An icon in front of a menu entry or a number, such as a page beside "1,234件".
+        if cells.count > 2, ScreenReader.isCJK(cells[0].character), blank(between: cells[0], cells[1]) > em * (cells[1].character.isNumber ? 0.3 : 0.38), likeness(cells[0]) < 0.9 {
             cells[0].isPicture = true
         }
         // The usual icon for languages.
@@ -435,31 +435,56 @@ struct LineAnalyser {
         return most
     }
 
-    /// The space between two columns: it stays empty through the lines above or below, which have
-    /// text on both sides of it.
-    private func isGutter(_ a: Cell, _ b: Cell) -> Bool {
-        guard hasCJK, blank(between: a, b) > em * 0.4 else { return false }
-        var x0 = ((a.x0 + a.x1) / 2).rounded()
-        while x0 < b.x1, !isBlank(x0) { x0 += 1 }
-        var x1 = x0
-        while x1 < b.x1, isBlank(x1) { x1 += 1 }
-        // Inside the last letter there can be a gap too: take the one between them.
-        if x1 - x0 < em * 0.3 { x0 = a.x1; x1 = b.x0 }
-        guard x1 - x0 > em * 0.42, !"、。，．！？）」』】".contains(a.character) || x1 - x0 > em * 0.7 else { return false }
-        return frame.bgra.withUnsafeBufferPointer { p in
-            func isEmpty(_ from: CGFloat, _ to: CGFloat, _ y0: CGFloat, _ y1: CGFloat) -> Bool {
-                stride(from: from, to: to, by: 2).allSatisfy { lt_column_is(p.baseAddress, across, Int32($0), Int32(y0), Int32(y1), base.bytes, 24) != 0 }
+    /// Where a new column begins: the space in front of it stays empty through the lines above or
+    /// below, which have text on both sides of it. Gives the first letter of each and its place.
+    private func columns(_ cells: [Cell]) -> [Int: (end: CGFloat, start: CGFloat)] {
+        guard hasCJK, cells.count > 3 else { return [:] }
+        var found: [Int: (CGFloat, CGFloat)] = [:]
+        var x = cells[0].x1, last = cells[cells.count - 1].x0
+        last = min(last, CGFloat(frame.width) - em)
+        while x < last {
+            guard isBlank(x) else { x += 1; continue }
+            let x0 = x
+            while x < last, isBlank(x) { x += 1 }
+            let x1 = x
+            guard x1 - x0 > em * 0.42, x < last, isEmptyBeside(x0, x1),
+                  var next = cells.indices.dropFirst().min(by: { abs(cells[$0].x0 - x1) < abs(cells[$1].x0 - x1) }) else { continue }
+            // Recognition only knows roughly where the letters are, so see which one stands there.
+            func fit(_ i: Int) -> Double {
+                guard cells.indices.contains(i), i > 0, cells[i].character.isLetter, ScreenReader.isCJK(cells[i].character) else { return 0 }
+                var cell = cells[i]
+                cell.x0 = x1 - 1; cell.x1 = min(CGFloat(frame.width), x1 + em)
+                return likeness(cell)
             }
-            return [rect.maxY + rect.height * 0.2, rect.minY - rect.height * 1.2].contains { y in
-                let y0 = y, y1 = y + rect.height
-                guard y0 >= 0, y1 < CGFloat(frame.height), x0 - em * 2.5 > 0, x1 + em * 2.5 < CGFloat(frame.width) else { return false }
+            let own = fit(next)
+            if own < 0.9, let better = [next - 1, next + 1].map({ ($0, fit($0)) }).max(by: { $0.1 < $1.1 }), better.1 > max(0.6, own + 0.04) { next = better.0 }
+            // Tags in a row have their own way of staying apart.
+            if cells[next].background.distance(to: base) > 20 || cells[next - 1].background.distance(to: base) > 20 { continue }
+            // After a full stop or bracket there is always some space.
+            let before = cells[next - 1].character, after = cells[next].character
+            guard after.isLetter || after.isNumber || "「『【（(\"“".contains(after), !"・･·.…".contains(before) else { continue }
+            if "、。，．！？）」』】".contains(before), x1 - x0 < em * 0.7 { continue }
+            found[next] = (x0, x1)
+        }
+        return found
+    }
+
+    private func isEmptyBeside(_ x0: CGFloat, _ x1: CGFloat) -> Bool {
+        guard x0 - em * 2.5 > 0, x1 + em * 2.5 < CGFloat(frame.width) else { return false }
+        return frame.bgra.withUnsafeBufferPointer { p in
+            [rect.maxY + rect.height * 0.2, rect.minY - rect.height * 1.2].contains { y0 in
+                let y1 = y0 + rect.height
+                guard y0 >= 0, y1 < CGFloat(frame.height) else { return false }
+                func isEmpty(_ from: CGFloat, _ to: CGFloat) -> Bool {
+                    stride(from: from, to: to, by: 2).allSatisfy { lt_column_is(p.baseAddress, across, Int32($0), Int32(y0), Int32(y1), base.bytes, 24) != 0 }
+                }
                 // Its lines don't end at exactly the same place.
                 var most: CGFloat = 0, now: CGFloat = 0
                 for x in stride(from: x0, to: x1, by: 1) {
                     now = lt_column_is(p.baseAddress, across, Int32(x), Int32(y0), Int32(y1), base.bytes, 24) != 0 ? now + 1 : 0
                     most = max(most, now)
                 }
-                return most > em * 0.42 && !isEmpty(x0 - em * 2.5, x0, y0, y1) && !isEmpty(x1, x1 + em * 2.5, y0, y1)
+                return most > em * 0.42 && !isEmpty(x0 - em * 2.5, x0) && !isEmpty(x1, x1 + em * 2.5)
             }
         }
     }
@@ -468,7 +493,7 @@ struct LineAnalyser {
     private func isText(_ runs: [Run]) -> Bool {
         guard !runs.isEmpty else { return false }
         // Menu and close buttons look exactly like these.
-        if runs.count == 1, runs[0].text.count == 1, "三二一ニミ口ロエ工回田ノメ〆义米来円山".contains(runs[0].text) { return false }
+        if runs.count == 1, runs[0].text.count == 1, "三二一ニミ口ロエ工回田ノメ〆义米来円山へヘくハ八人入ムレし门凸凹".contains(runs[0].text) { return false }
         var isKnown = false
         for run in runs {
             // A long vowel is only a line, which says nothing.
@@ -477,7 +502,7 @@ struct LineAnalyser {
             guard !own.isEmpty else { continue }
             isKnown = true
             // Tiny letters are too blurred to compare well.
-            if own.map({ likeness($0) }).reduce(0, +) / Double(own.count) > (own.count == 1 && run.text.count == 1 ? (runs.count == 1 && cells.count == 1 ? 0.7 : 0.57) : rect.height < 15 ? 0.36 : 0.5) { return true }
+            if own.map({ likeness($0) }).reduce(0, +) / Double(own.count) > (own.count == 1 && run.text.count == 1 ? 0.72 : rect.height < 15 ? 0.36 : 0.5) { return true }
         }
         return !isKnown
     }
@@ -502,7 +527,13 @@ struct LineAnalyser {
     private var isReadable: Bool {
         guard rect.height > 10 else { return true }
         let even = evenness
-        if even >= 90 { return cells.count <= 8 || clarity > 0.3 }
+        if even >= 90 {
+            // An icon beside a number, such as a heart and a count, is no text either.
+            let own = cells.filter { ScreenReader.isCJK($0.character) && $0.character.isLetter }
+let isCount = own.count == 1 && cells.count > 1 && cells.contains { "0123456789".contains($0.character) }
+            if isCount, cells.contains(where: { !$0.character.isNumber && !$0.character.isLetter }) || blank(between: cells[cells.count - 2], cells[cells.count - 1]) > em * 0.5 { return clarity > 0.6 }
+            return cells.count <= 8 || clarity > 0.3
+        }
         return even >= 45 ? clarity > 0.66 : clarity > 0.78 && rect.height >= 30 && cells.count > 3
     }
 
@@ -590,7 +621,13 @@ struct LineAnalyser {
         var next = 0, previous: Cell?
         // In running text a wide space only starts a new sentence.
         let isProse = cells.count > 26 || cells.count > 11 && cells.contains { "、。「」".contains($0.character) }
-        for var cell in cells {
+        let columns = columns(cells)
+        for (index, original) in cells.enumerated() {
+            var cell = original
+            if let column = columns[index] {
+                cell.x0 = column.start; cell.x1 = max(cell.x1, min(CGFloat(frame.width), column.start + em * 0.9))
+                if let last = runs.last, last.style != nil, last.x1 > column.end + 1 { runs[runs.count - 1].x1 = max(last.x0 + 2, column.end + 1) }
+            }
             while next < pictures.count, pictures[next].x0 < cell.x0 {
                 runs.append(pictures[next])
                 next += 1
@@ -602,7 +639,7 @@ struct LineAnalyser {
                 cell.x0 = x
             }
             let isHash = cell.character == "#" || cell.character == "＃"
-            let isApart = previous.map { isCJK && !isProse && !"、。，．！？）」』】…・:：".contains($0.character) && blank(between: $0, cell) > em * 0.95 || isGutter($0, cell) } ?? false
+            let isApart = previous.map { isCJK && !isProse && !"、。，．！？）」』】…・:：".contains($0.character) && !"・･·…".contains($0.character) && blank(between: $0, cell) > em * 0.95 || columns[index] != nil } ?? false
             let before = previous
             previous = cell
             // Two tags of one colour, with a little of the page between them.
@@ -617,7 +654,7 @@ struct LineAnalyser {
                 if sameBack && sameInk {
                     let spaced = !isCJK && cell.x0 - last.x1 > em * 0.15 || isCJK && !ScreenReader.isCJK(cell.character) && cell.x0 - last.x1 > em * 0.25 && blank(between: before ?? cell, cell) > em * 0.2
                     runs[runs.count - 1].text += (spaced ? " " : "") + String(cell.character)
-                    runs[runs.count - 1].x1 = cell.x1
+                    runs[runs.count - 1].x1 = max(last.x1, cell.x1)
                     if !cell.isFaint, last.text.count < 4 { // settle on a colour from the first real letters
                         runs[runs.count - 1].style?.color = strongest(style, last.text.count == 1 && !last.text.contains(where: \.isLetter), cell)
                     }
@@ -625,7 +662,7 @@ struct LineAnalyser {
                 }
             }
             let style = TextStyle(color: cell.color, background: cell.background, sample: ("", .zero))
-            runs.append(Run(text: String(cell.character), x0: cell.x0, x1: cell.x1, style: style, startsAnew: isHash || isApart || isNextTag, isApart: isApart))
+            runs.append(Run(text: String(cell.character), x0: cell.x0, x1: max(cell.x1, cell.x0 + 2), style: style, startsAnew: isHash || isApart || isNextTag, isApart: isApart))
         }
         runs += pictures[next...]
         for i in runs.indices {
@@ -689,8 +726,10 @@ struct LineAnalyser {
             // Letters hide the middle rows, so walk outwards while the row is still mostly its colour.
             while top > 0, Int32(rect.minY) - top < limit, lt_row_share(s, across, top - 1, x0, x1, c, 24) > 25 { top -= 1 }
             while bottom < frame.height, bottom - Int32(rect.maxY) < limit, lt_row_share(s, across, bottom, x0, x1, c, 24) > 25 { bottom += 1 }
+            // A pale tag is hardly different from the page.
             var corner: Int32 = 0
-            while corner < (bottom - top) / 2, lt_row_share(s, across, top, x0 + corner, x0 + corner + 1, c, 60) == 0 { corner += 1 }
+            let near = Int32(max(12, min(60, color.distance(to: base) / 2)))
+            while corner < (bottom - top) / 2, lt_row_share(s, across, top, x0 + corner, x0 + corner + 1, c, near) == 0 { corner += 1 }
             let k = CGFloat(corner), radius = corner == 0 ? 0 : min(CGFloat(bottom - top) / 2, k + k.squareRoot() + 0.5)
             return .init(left: run.x0 - CGFloat(x0), right: CGFloat(x1) - run.x1, top: rect.minY - CGFloat(top), bottom: CGFloat(bottom) - rect.maxY,
                          radius: radius, rect: CGRect(x: Int(x0), y: Int(top), width: Int(x1 - x0), height: Int(bottom - top)))

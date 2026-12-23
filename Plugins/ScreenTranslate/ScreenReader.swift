@@ -220,7 +220,9 @@ enum ScreenReader {
                 let left = min(last.minX, block.lineStart), width = last.maxX - left
                 let whole = max(block.rect.maxX - left, width)
                 // A short heading only goes on in a line that is shorter still.
-                let wasFull = (width > height * 10 || width > height * 8.5 && gap < height * 0.25 || width > height * 7 && r.width < width * 0.6 && gap < height * 0.4) && width > whole * 0.8 && width > r.width * 0.8
+                // So does one that ends where the next column begins.
+                let isAtEnd = width > height * 6 && gap < height * 0.5 && block.limits.maxX - last.maxX < height * 1.4
+                let wasFull = (width > height * 10 || isAtEnd || width > height * 8.5 && gap < height * 0.25 || width > height * 7 && r.width < width * 0.6 && gap < height * 0.4) && width > whole * 0.8 && width > r.width * 0.8
                 // Raised footnote marks make a line look taller.
                 let isSameSize = abs(r.height - height) < height * (width > height * 15 && r.width > height * 15 ? 0.5 : 0.3)
                 if isTag { return false }
