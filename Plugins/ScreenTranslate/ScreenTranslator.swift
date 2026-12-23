@@ -29,6 +29,8 @@ final class ScreenTranslator {
     /// Pocketknife windows that hide from captures (the Dynamic Island), lifted above the overlay.
     @ObservationIgnored private var lifted: [(window: NSWindow, level: NSWindow.Level)] = []
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
+    /// The displays as they were when translating started.
+    @ObservationIgnored private var screens: [String] = []
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored private var availability: [String: Bool] = [:]
@@ -61,6 +63,7 @@ final class ScreenTranslator {
         translatedCount = 0
         sourceNames = []
         warnedAbout = []
+        screens = Self.layout()
         TranslationDesk.shared.trim()
         warmUp()
         TranslateMenuBarItem.shared.refresh()
@@ -73,8 +76,15 @@ final class ScreenTranslator {
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { _ in
-            Task { @MainActor in ScreenTranslator.shared.restart() }
+            // Also sent for brightness and HDR changes, which move nothing.
+            Task { @MainActor in
+                if ScreenTranslator.shared.screens != Self.layout() { ScreenTranslator.shared.restart() }
+            }
         }
+    }
+
+    private static func layout() -> [String] {
+        NSScreen.screens.map { "\(displayID(of: $0)) \($0.frame) \($0.backingScaleFactor)" }
     }
 
     /// Applies changed settings or displays right away.
@@ -150,8 +160,9 @@ final class ScreenTranslator {
             for screen in NSScreen.screens {
                 let id = Self.displayID(of: screen)
                 guard let display = content.displays.first(where: { $0.displayID == id }), let overlay = overlays[id] else { continue }
-                // Captured in the display's own colours, so nothing shifts when the overlay appears.
-                let space = CGColorSpace(name: screen.canRepresent(.p3) ? CGColorSpace.displayP3 : CGColorSpace.sRGB)!
+                // sRGB on every display: telling pictures from letters depends on the colours, and
+                // macOS converts them back exactly when the overlay is drawn.
+                let space = CGColorSpace(name: CGColorSpace.sRGB)!
                 let translator = DisplayTranslator(options: options, colorSpace: space) { texts, language, deliver in
                     ScreenTranslator.shared.translate(texts, from: language, deliver: deliver)
                 }

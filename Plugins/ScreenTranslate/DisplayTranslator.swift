@@ -176,7 +176,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
 
     /// The part of a frame that holds something new, grown to whole paragraphs. A full screen is
     /// read from the top in bands, so its first translations are up while the rest is still read.
-    private func nextArea(_ frame: CapturedFrame) -> (area: CGRect, rows: Range<Int>, hasMore: Bool)? {
+    private func nextArea(_ frame: CapturedFrame) -> (area: CGRect, rows: Range<Int>, hasMore: Bool, isNew: [Bool])? {
         let n = Int(LT_STRIPS), w = frame.width, h = frame.height, strip = w / n
         var top = Int.max, bottom = -1, left = n, right = -1
         var covered = [Bool](repeating: false, count: n * h)
@@ -185,12 +185,14 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             guard s0 <= s1 else { continue }
             for y in max(0, Int(r.minY) - 2)..<max(0, min(h, Int(r.maxY) + 2)) where y >= Int(r.minY) - 2 { for s in s0...s1 { covered[y * n + s] = true } }
         }
+        var isNew = [Bool](repeating: false, count: n * h)
         if tried.count > 100_000 { tried = [] }
         for y in 0..<h {
             for s in 0..<n {
                 let hash = frame.hashes[y * n + s]
                 guard hash != 0 else { continue }
                 if !seen.contains(hash) || !covered[y * n + s] && textRows.contains(hash) && !tried.contains(Self.key(hash, y)) {
+                    isNew[y * n + s] = true
                     top = min(top, y); bottom = y
                     left = min(left, s); right = max(right, s)
                 }
@@ -213,7 +215,15 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         let x0 = max(0, left * strip - pad), x1 = right == n - 1 ? w : min(w, (right + 1) * strip + pad)
         // Text cut off at the side would be misread, so only leave out empty columns.
         let isWide = x1 - x0 > w * 6 / 10 || !frame.isEmpty(column: x0, y0, y1) || !frame.isEmpty(column: x1, y0, y1)
-        return (CGRect(x: isWide ? 0 : x0, y: y0, width: isWide ? w : x1 - x0, height: y1 - y0), max(top, y0)..<min(bottom + 1, y1), bottom >= y1 || top < y0)
+        return (CGRect(x: isWide ? 0 : x0, y: y0, width: isWide ? w : x1 - x0, height: y1 - y0), max(top, y0)..<min(bottom + 1, y1), bottom >= y1 || top < y0, isNew)
+    }
+
+    private static func holds(_ isNew: [Bool], _ rect: CGRect, _ frame: CapturedFrame) -> Bool {
+        let n = Int(LT_STRIPS), strip = frame.width / n
+        let s0 = max(0, Int(rect.minX) / strip), s1 = min(n - 1, Int(rect.maxX) / strip)
+        let y0 = max(0, Int(rect.minY)), y1 = min(frame.height, Int(rect.maxY))
+        guard s0 <= s1, y0 < y1 else { return false }
+        return (y0..<y1).contains { y in (s0...s1).contains { isNew[y * n + $0] } }
     }
 
     private static func key(_ hash: UInt64, _ y: Int) -> UInt64 { hash &+ UInt64(truncatingIfNeeded: y) &* 0x9E37_79B9_7F4A_7C15 }
@@ -222,7 +232,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         guard let frame = last, !isCancelled, !(options.readsOnce && hasRead) else { return }
         if isReading { needsRead = true; return }
         needsRead = false
-        guard let (area, rows, hasMore) = nextArea(frame) else {
+        guard let (area, rows, hasMore, newCells) = nextArea(frame) else {
             if !hasRead || options.readsOnce { hasRead = true; report() }
             return
         }
@@ -238,6 +248,9 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                     guard let language = block.language, !ScreenReader.same(language, options.targetLanguage),
                           Int(block.rect.maxY) >= rows.lowerBound,
                           !block.pieces.compactMap(\.words).allSatisfy(skipped.contains) else { return false }
+                    // Read again only because something beside it changed, like a video or a clock:
+                    // what is already there stays exactly as it is.
+                    guard Self.holds(newCells, block.rect, frame) else { return false }
                     let text = block.text
                     return !known.contains { $0.0 == text && $0.1.intersects(block.rect) }
                 }
@@ -268,6 +281,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                     }
                     for rows in reading.cutOff { self.cutOff.formUnion(frame.hashes[rows.lowerBound * n..<min(frame.height, rows.upperBound) * n]) }
                     isNew = !found.isEmpty || hasMore || end < rows.upperBound
+                    if !isNew || !hasMore, !options.readsOnce { self.hasRead = true }
                     self.add(found, from: frame)
                 case .failure(let error):
                     self.failed?(error)
