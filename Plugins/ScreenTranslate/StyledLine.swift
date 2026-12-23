@@ -330,13 +330,18 @@ struct LineAnalyser {
             && cells[i].character.unicodeScalars.first!.properties.generalCategory == .otherNumber && cells[i].color.distance(to: cells[i + 1].color) < 110 {
             cells[i].character = "@"
         }
-        var letters = cells.filter { $0.character.isLetter && $0.colors.odd <= 0.15 }
+        // Letters with a shadow all have some of another colour. One picture among them has far more.
+        let odds = cells.filter { ScreenReader.isCJK($0.character) }.map { Double($0.colors.odd) }.sorted()
+        let shadow = odds.count > 1 ? odds[odds.count / 2] : 0
+        let isShaded = shadow > 0.06 && shadow < 0.3 && cells.allSatisfy { $0.color.distance(to: cells[0].color) < 40 && $0.background.distance(to: cells[0].background) < 20 }
+        let oddLimit = isShaded ? max(0.15, shadow * 2) : 0.15
+        var letters = cells.filter { $0.character.isLetter && Double($0.colors.odd) <= oddLimit }
         // A logo in Latin letters in front of it doesn't say what its text looks like.
         let native = letters.filter { ScreenReader.isCJK($0.character) }
         if native.count > 1 { letters = native }
         let usual = Dictionary(grouping: letters) { [$0.colors.fg.0 >> 5, $0.colors.fg.1 >> 5, $0.colors.fg.2 >> 5] }.max { $0.value.count < $1.value.count }?.value[0].color
         /// Every colour more than one letter is in: links have their own.
-        let palette = Dictionary(grouping: cells.filter { $0.character.isLetter && $0.colors.odd <= 0.15 }) { [$0.colors.fg.0 >> 5, $0.colors.fg.1 >> 5, $0.colors.fg.2 >> 5] }
+        let palette = Dictionary(grouping: cells.filter { $0.character.isLetter && Double($0.colors.odd) <= oddLimit }) { [$0.colors.fg.0 >> 5, $0.colors.fg.1 >> 5, $0.colors.fg.2 >> 5] }
             .values.filter { $0.count > 1 }.map { $0[0].color }
         func isSymbol(_ c: Character) -> Bool {
             c.unicodeScalars.contains { $0.properties.generalCategory == .otherSymbol || $0.properties.generalCategory == .otherNumber } || "※*◎●○■□◆◇★☆←→↑↓♪".contains(c)
@@ -365,6 +370,14 @@ struct LineAnalyser {
         if cells.count > 2, ScreenReader.isCJK(cells[0].character), blank(between: cells[0], cells[1]) > em * (cells[1].character.isNumber ? 0.3 : 0.38), likeness(cells[0]) < 0.9 {
             cells[0].isPicture = true
         }
+        // The same when it looks like a letter, a speech bubble like 口, or like no letter at all.
+        if cells.count > 2, !cells[0].isPicture, cells[0].character.isLetter {
+            let first = cells[0], isCount = cells[1].character.isNumber && blank(between: first, cells[1]) > em * 0.3 && hasCJK
+            if isCount && ("口ロ回田日目凸".contains(first.character) || !ScreenReader.isCJK(first.character) && likeness(first) < 0.9)
+                || ScreenReader.isCJK(first.character) && !"ー一".contains(first.character) && rect.height > 20 && likeness(first) < 0.42 { cells[0].isPicture = true }
+        }
+        // Or it is much wider than the letters after it, as on a badge.
+        if cells.count > 2, isCJK, !cells[0].isPicture, ScreenReader.isCJK(cells[0].character), inkWidth(cells[0]) > em * 1.3, likeness(cells[0]) < 0.6 { cells[0].isPicture = true }
         // The usual icon for languages.
         if cells.count > 3, ["文A", "文a", "A文", "あA", "Aあ", "図A", "図a", "XA", "玄A"].contains(String(cells[0...1].map(\.character))) {
             cells[0].isPicture = true; cells[1].isPicture = true
@@ -383,7 +396,7 @@ struct LineAnalyser {
             let inner = besideHighlight || besidePicture ? look(cell.x0 + (width * 0.25).rounded(), cell.x1 - (width * 0.25).rounded()) : c
             // Thin marks are mostly blended edges, whose colour means nothing.
             if isOnBase, "、。・，．".contains(cell.character), c.odd < 0.5, c.ink * 100 < c.area * 10 { continue }
-            cells[i].isPicture = inner.odd > (isOnBase ? 0.15 : 0.45) || inner.solid > (isOnBase ? 0.06 : 0.15)
+            cells[i].isPicture = Double(inner.odd) > (isOnBase ? oddLimit : 0.45) || inner.solid > (isOnBase ? 0.06 : 0.15)
                 || isCJK && isOnBase && !besideHighlight && width > em * 1.4 && rect.height < em * 2 && inkWidth(cell) > em * 1.3
                 || isCJK && isOnBase && !ScreenReader.isCJK(cell.character) && !"@＠MWmw%&—…-".contains(cell.character) && c.ink * 100 > c.area * 12 && inkWidth(cell) > em * 0.85
                 || isCJK && isOnBase && "。、，．・".contains(cell.character) && c.ink * 100 > c.area * 25
@@ -689,7 +702,7 @@ let isCount = own.count == 1 && cells.count > 1 && cells.contains { "0123456789"
                 cell.x0 = x
             }
             let isHash = cell.character == "#" || cell.character == "＃"
-            let isApart = previous.map { isCJK && !isProse && !"、。，．！？）」』】…・:：".contains($0.character) && !"・･·…".contains($0.character) && blank(between: $0, cell) > em * 0.95 || columns[index] != nil } ?? false
+            let isApart = previous.map { hasCJK && !isProse && !"、。，．！？）」』】…・:：".contains($0.character) && !"・･·…".contains($0.character) && blank(between: $0, cell) > em * (isCJK ? 0.95 : 1.4) || columns[index] != nil } ?? false
             let before = previous
             previous = cell
             // Two tags of one colour, with a little of the page between them.

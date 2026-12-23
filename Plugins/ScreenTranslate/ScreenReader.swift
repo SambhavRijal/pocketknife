@@ -168,7 +168,8 @@ enum ScreenReader {
         // Looking at every letter takes longer than reading them, so all lines are done at once.
         var parts = [[StyledLine]](repeating: [], count: found.count)
         parts.withUnsafeMutableBufferPointer { parts in
-            nonisolated(unsafe) let parts = parts, found = found
+            nonisolated(unsafe) let parts = parts
+            let found = found
             DispatchQueue.concurrentPerform(iterations: found.count) { i in
                 parts[i] = LineAnalyser(frame: frame, line: found[i]).lines()
             }
@@ -211,6 +212,8 @@ enum ScreenReader {
                 // Raised footnote marks make a line look taller.
                 let isSameSize = abs(r.height - height) < height * (width > height * 15 && r.width > height * 15 ? 0.5 : 0.3)
                 if isTag { return false }
+                // A picture in front starts something new, such as the author under a title.
+                if line.limits.minX > line.start + height * 0.5 { return false }
                 // A title and the smaller line under it are two texts.
                 if line.em > 0, block.em > 0, abs(line.em - block.em) > max(line.em, block.em) * 0.13, (line.em < block.em) == (r.height < height), abs(r.height - height) > height * 0.08 { return false }
                 return isSameSize && gap > -height * 0.4 && gap < height * 0.65

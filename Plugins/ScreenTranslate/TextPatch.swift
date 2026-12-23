@@ -71,6 +71,12 @@ final class TextPatch: @unchecked Sendable {
         // values at the end of a row. Spare room beside it may hold a longer word.
         var left: Int32 = 0, right: Int32 = 0
         let limit = Int32(max(w, lineH * 12))
+        // Headings in the middle of a wide page have a lot of room on both sides.
+        let isMiddle = count == 1 && highlights.isEmpty && { () -> Bool in
+            var l: Int32 = 0, r2: Int32 = 0
+            lt_free_space(frame.luma, fw, fh, Int32(x), Int32(block.rect.minY + block.lineHeight * 0.1), Int32(w), Int32(block.lineHeight * 0.8), fw, &l, &r2)
+            return l > Int32(lineH * 2) && r2 > Int32(lineH * 2) && abs(l - r2) <= Int32(max(4, lineH / 3))
+        }()
         // The text's own rows, without the margin: something close above or below isn't beside it.
         let core = block.rect.insetBy(dx: 0, dy: count == 1 ? block.lineHeight * 0.1 : 0).integral.intersection(screen)
         lt_free_space(frame.luma, fw, fh, Int32(x), Int32(core.minY), Int32(w), Int32(core.height), limit, &left, &right)
@@ -96,7 +102,7 @@ final class TextPatch: @unchecked Sendable {
             anchor = isCentred ? .centre : .left
         } else if !highlights.isEmpty && !isInside {
             anchor = .left // a tag stays where it starts
-        } else if isInside || left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) {
+        } else if isInside || isMiddle || left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) {
             anchor = .centre
         } else if Int(right) < lineH && Int(left) > lineH * 3 && w < lineH * 9 {
             anchor = .right

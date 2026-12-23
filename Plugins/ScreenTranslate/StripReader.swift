@@ -61,7 +61,6 @@ enum StripReader {
     static func warmUp(_ image: CGImage, _ language: String) {
         guard #available(macOS 15, *) else { return }
         let done = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) let image = image
         Task.detached { _ = try? await recognise(image, CGRect(x: 0, y: 0, width: 1, height: 1), 0.05, language); done.signal() }
         done.wait()
     }
