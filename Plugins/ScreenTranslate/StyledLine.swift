@@ -35,6 +35,8 @@ struct LineAnalyser {
         var x0: CGFloat, x1: CGFloat
         var style: TextStyle?          // nil: a picture
         var picture = CGRect.zero
+        /// For an icon on a tag: the colour of the tag.
+        var ground: PixelColor?
         var gap: CGFloat = 0
         /// The start of something new, not more of the same sentence.
         var startsAnew = false
@@ -374,7 +376,7 @@ struct LineAnalyser {
         if cells.count > 2, !cells[0].isPicture, cells[0].character.isLetter {
             let first = cells[0], isCount = cells[1].character.isNumber && blank(between: first, cells[1]) > em * 0.3 && hasCJK
             if isCount && ("口ロ回田日目凸".contains(first.character) || !ScreenReader.isCJK(first.character) && likeness(first) < 0.9)
-                || ScreenReader.isCJK(first.character) && !"ー一".contains(first.character) && rect.height > 20 && likeness(first) < 0.42 { cells[0].isPicture = true }
+                || ScreenReader.isCJK(first.character) && !"ー一".contains(first.character) && rect.height > 20 && blank(between: first, cells[1]) > em * 0.2 && likeness(first) < 0.42 { cells[0].isPicture = true }
         }
         // Or it is much wider than the letters after it, as on a badge.
         if cells.count > 2, isCJK, !cells[0].isPicture, ScreenReader.isCJK(cells[0].character), inkWidth(cells[0]) > em * 1.3, likeness(cells[0]) < 0.6 { cells[0].isPicture = true }
@@ -482,6 +484,8 @@ struct LineAnalyser {
             }
         }
         // Several letters where there clearly is something else: this line was misread as a whole.
+        // In an ad or a photo half a translation is worse than none.
+        if evenness < 90, cells.indices.dropFirst().contains(where: { cells[$0].isPicture && !cells[$0].isBar && cells[$0].character.isLetter && ScreenReader.isCJK(cells[$0].character) }) { return [] }
         let wrong = cells.filter { $0.isPicture && $0.character.isLetter && $0.character != "ー" && ScreenReader.isCJK($0.character) && $0.colors.odd < 0.25 && $0.colors.solid < 0.03 }
         if wrong.count > 2, wrong.filter({ likeness($0) < 0.2 }).count > 2 { return [] }
         return cells
@@ -593,7 +597,7 @@ struct LineAnalyser {
         if even >= 90 {
             // An icon beside a number, such as a heart and a count, is no text either.
             let own = cells.filter { ScreenReader.isCJK($0.character) && $0.character.isLetter }
-let isCount = own.count == 1 && cells.count > 1 && cells.contains { "0123456789".contains($0.character) }
+            let isCount = own.count == 1 && cells.count > 1 && cells.contains { "0123456789".contains($0.character) }
             if isCount, cells.contains(where: { !$0.character.isNumber && !$0.character.isLetter }) || blank(between: cells[cells.count - 2], cells[cells.count - 1]) > em * 0.5 { return clarity > 0.6 }
             return cells.count <= 8 || clarity > 0.3
         }
@@ -663,6 +667,9 @@ let isCount = own.count == 1 && cells.count > 1 && cells.contains { "0123456789"
         for cell in cells where cell.isPicture {
             if let last = pictures.last, cell.x0 - last.x1 < em * 0.3, !cell.isBar, !last.isBarrier { pictures[pictures.count - 1].x1 = cell.x1 } else {
                 pictures.append(Run(text: "", x0: cell.x0, x1: cell.x1, style: nil, isBarrier: cell.isBar))
+                // The letters beside it tell, not the icon, which can fill its box.
+                if !cell.isBar, let beside = cells.first(where: { !$0.isPicture && ($0.x0 >= cell.x1 - 1 && $0.x0 < cell.x1 + em || $0.x1 <= cell.x0 + 1 && $0.x1 > cell.x0 - em) }),
+                   beside.background.distance(to: base) > 20, beside.background.distance(to: cell.background) < 20 { pictures[pictures.count - 1].ground = beside.background }
             }
         }
         for i in pictures.indices {
@@ -755,6 +762,15 @@ let isCount = own.count == 1 && cells.count > 1 && cells.contains { "0123456789"
 
     /// The whole emoji, also where it is taller than the letters or wider than its character.
     private func picture(_ run: Run) -> (area: CGRect, goesOn: Bool) {
+        if let ground = run.ground {
+            let y0 = Int32(rect.minY + rect.height * 0.2), y1 = Int32(rect.maxY - rect.height * 0.2)
+            func isEmpty(_ x: CGFloat) -> Bool { frame.bgra.withUnsafeBufferPointer { lt_column_is($0.baseAddress, across, Int32(x), y0, y1, ground.bytes, 24) != 0 } }
+            var x0 = ((run.x0 + run.x1) / 2).rounded(), x1 = x0
+            // Icons have holes, but no wide ones.
+            while x0 > run.x0 - em * 0.3, x0 > 3, !(1...3).allSatisfy({ isEmpty(x0 - CGFloat($0)) }) { x0 -= 1 }
+            while x1 < run.x1 + em * 0.3, x1 < CGFloat(frame.width) - 4, !(0...2).allSatisfy({ isEmpty(x1 + CGFloat($0)) }) { x1 += 1 }
+            return (CGRect(x: x0, y: rect.minY, width: max(1, x1 - x0), height: rect.height), false)
+        }
         let up = (em * 0.18).rounded()
         // It ends at the first empty column, which recognition only knows roughly.
         var x0 = min(run.x0 + em * 0.45, (run.x0 + run.x1) / 2).rounded(), x1 = max(run.x1 - em * 0.45, (run.x0 + run.x1) / 2).rounded()
