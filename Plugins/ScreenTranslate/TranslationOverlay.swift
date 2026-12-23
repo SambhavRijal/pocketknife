@@ -59,6 +59,8 @@ final class TranslationOverlayWindow: NSPanel {
             let layer: CALayer
             if let existing = layers[p.id] {
                 layer = existing
+                // Drawn again, because the page behind it changed its colour.
+                if (layer.contents as AnyObject?) !== p.image { layer.contents = p.image }
             } else {
                 layer = CALayer()
                 layer.contentsGravity = .resize

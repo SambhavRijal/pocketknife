@@ -128,7 +128,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             seen = []
         }
         last = frame
-        show()
+        if patches.contains(where: { $0.needsColor && $0.image != nil && !$0.isDrawing }) { draw() } else { show() }
         read()
     }
 
@@ -369,10 +369,10 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
     /// Every paragraph appears the moment all of it is translated, never word by word.
     private func draw() {
         let ready = patches.filter { p in
-            p.image == nil && !p.isDrawing && p.block.texts.allSatisfy { results[$0] != nil }
+            (p.image == nil || p.needsColor) && !p.isDrawing && p.block.texts.allSatisfy { results[$0] != nil }
         }
         guard !ready.isEmpty else { show(); report(); return }
-        ready.forEach { $0.isDrawing = true }
+        ready.forEach { $0.isDrawing = true; $0.needsColor = false }
         let answers = results
         drawer.async {
             let images = ready.map { $0.render(answers) }

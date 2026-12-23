@@ -193,6 +193,13 @@ struct LineAnalyser {
             while x1 < frame.width - 1, x1 - Int(r.maxX) <= limit, isIn(x1) { x1 += 1 }
             guard Int(r.minX) - x0 < limit, x1 - Int(r.maxX) < limit, x0 > 3, x1 < frame.width - 4 else { return nil }
             let left = pixel(x0 - 3, y), right = pixel(x1 + 3, y)
+            // The outline of a button isn't what it stands on: past it comes the colour it has inside.
+            let inside = PixelColor((color[0], color[1], color[2]))
+            // So it does past the next tag of a row, but not above it.
+            let x = Int(r.midX), rim = (0..<Int(r.height * 0.6)).map { Int(r.minY) - $0 }.first { $0 > 15 && pixel(x, $0).distance(to: right) < 24 }
+            if let rim, x0 > 16, x1 < frame.width - 17, [8, 11, 14].contains(where: {
+                pixel(x0 - $0, y).distance(to: inside) < 24 && pixel(x1 + $0, y).distance(to: inside) < 24 && pixel(x, rim - $0).distance(to: inside) < 24
+            }) { return nil }
             func share(_ y: CGFloat) -> Int32 { lt_row_share(p.baseAddress, across, Int32(min(CGFloat(frame.height - 1), max(0, y))), Int32(x0), Int32(x1), right.bytes, 24) }
             let away = stride(from: 0.2, through: 0.6, by: 0.05).map { r.height * $0 }
             let up = away.map { share(r.minY - $0) }.max()!, down = away.map { share(r.maxY + $0) }.max()!
@@ -410,6 +417,11 @@ struct LineAnalyser {
             if cells[1].character.isNumber && "口ロ回".contains(first.character) && likeness(first) < 0.8 || isCount && ("口ロ回田日目凸".contains(first.character) || hasCJK && !ScreenReader.isCJK(first.character) && likeness(first) < 0.9)
                 || ScreenReader.isCJK(first.character) && !"ー一".contains(first.character) && rect.height > 20 && blank(between: first, cells[1]) > em * 0.2 && likeness(first) < 0.42 { cells[0].isPicture = true }
         }
+        // A page or tag beside a count such as "8,634件" can be read as one more digit.
+        if cells.count > 2, !cells[0].isPicture, cells[0].character.isNumber || cells[0].character.isLetter && !ScreenReader.isCJK(cells[0].character), cells[1].character.isNumber,
+           cells.contains(where: { ScreenReader.isCJK($0.character) && $0.character.isLetter }), blank(between: cells[0], cells[1]) > rect.height * 0.2, likeness(cells[0]) < 0.75 { cells[0].isPicture = true }
+        // One such letter in front of English is the icon of a badge.
+        if cells.count > 4, ScreenReader.isCJK(cells[0].character), !cells.dropFirst().contains(where: { ScreenReader.isCJK($0.character) }), likeness(cells[0]) < 0.75 { cells[0].isPicture = true }
         // Or it is much wider than the letters after it, as on a badge.
         if cells.count > 2, isCJK, !cells[0].isPicture, ScreenReader.isCJK(cells[0].character), inkWidth(cells[0]) > em * 1.3, likeness(cells[0]) < 0.6 { cells[0].isPicture = true }
         // The usual icon for languages.
@@ -484,7 +496,10 @@ struct LineAnalyser {
             // With letters on both sides there is hardly a doubt.
             let isInside = i > 0 && i < cells.count - 1 && ScreenReader.isCJK(cell.character) && cell.colors.odd < 0.1
                 && [i - 1, i + 1].contains { !cells[$0].isPicture && ScreenReader.isCJK(cells[$0].character) }
-            if cell.character == "ー" || likeness(cell) > (isInside ? 0.3 : cell.character.isNumber ? 0.45 : 0.68) { cells[i].isPicture = false }
+            // Nor is there an icon in the middle of an English word.
+            let isInWord = i > 0 && i < cells.count - 1 && !ScreenReader.isCJK(cell.character) && cell.colors.odd < 0.1
+                && [i - 1, i + 1].allSatisfy { !ScreenReader.isCJK(cells[$0].character) && cells[$0].character.isLetter } && blank(between: cells[i - 1], cell) < em * 0.4 && blank(between: cell, cells[i + 1]) < em * 0.4
+            if isInWord || cell.character == "ー" || likeness(cell) > (isInside ? 0.3 : cell.character.isNumber ? 0.45 : 0.68) { cells[i].isPicture = false }
         }
         // One character at the end in a colour nothing else is in is an icon, unless it's a perfect letter.
         var icons: Set<CGFloat> = []
@@ -563,6 +578,8 @@ struct LineAnalyser {
             let before = cells[next - 1].character, after = cells[next].character
             guard after.isLetter || after.isNumber || "「『【（(\"“".contains(after), !"・･·.…".contains(before) else { continue }
             if "、。，．！？）」』】".contains(before), x1 - x0 < em * 1.1 { continue }
+            // An opening bracket brings half a letter of space along.
+            if "「『【（(\"“".contains(after), x1 - x0 < em * ("、。，．！？）」』】".contains(before) ? 1.6 : 1) { continue }
             found[next] = (x0, x1)
         }
         return found
@@ -754,7 +771,9 @@ struct LineAnalyser {
                 let sameInk = cell.isFaint || last.text.count == 1 && !last.text.contains(where: \.isLetter)
                     || style.color.distance(to: cell.color) < 110
                 if sameBack && sameInk {
-                    let spaced = !isCJK && cell.x0 - last.x1 > em * 0.15 || isCJK && !ScreenReader.isCJK(cell.character) && cell.x0 - last.x1 > em * 0.25 && blank(between: before ?? cell, cell) > em * 0.2
+                    // "8,634" is one number, however wide its comma stands.
+                    let isOneNumber = cell.character.isNumber && ",.".contains(last.text.last ?? " ") && last.text.dropLast().last?.isNumber == true && cell.x0 - last.x1 < em * 0.45
+                    let spaced = !isOneNumber && !isCJK && cell.x0 - last.x1 > em * 0.15 || isCJK && !ScreenReader.isCJK(cell.character) && cell.x0 - last.x1 > em * 0.25 && blank(between: before ?? cell, cell) > em * 0.2
                     runs[runs.count - 1].text += (spaced ? " " : "") + String(cell.character)
                     runs[runs.count - 1].x1 = max(last.x1, cell.x1)
                     if !cell.isFaint, last.text.count < 4 { // settle on a colour from the first real letters
@@ -831,7 +850,11 @@ struct LineAnalyser {
             let s = p.baseAddress!, c = color.bytes
             let y0 = Int32(rect.minY + rect.height * 0.3), y1 = Int32(rect.minY + rect.height * 0.7)
             var x0 = Int32(run.x0), x1 = Int32(run.x1), top = Int32(rect.midY), bottom = top
-            let limit = Int32(em * 2)
+            let limit = Int32(em * 2), reach = Int32(em * 0.3)
+            // The outermost letter may have been cut into: go on from where it ends.
+            func isPage(_ x: Int32) -> Bool { color.distance(to: base) > 24 && lt_column_is(s, across, x, y0, y1, base.bytes, 24) != 0 }
+            if x0 > reach, let clear = (0...reach).first(where: { isPage(x0 - 1 - $0) || lt_column_is(s, across, x0 - 1 - $0, y0, y1, c, 24) != 0 }), !isPage(x0 - 1 - clear) { x0 -= clear }
+            if x1 + reach < frame.width, let clear = (0...reach).first(where: { isPage(x1 + $0) || lt_column_is(s, across, x1 + $0, y0, y1, c, 24) != 0 }), !isPage(x1 + clear) { x1 += clear }
             while x0 > 0, Int32(run.x0) - x0 < limit, lt_column_is(s, across, x0 - 1, y0, y1, c, 24) != 0 { x0 -= 1 }
             while x1 < frame.width, x1 - Int32(run.x1) < limit, lt_column_is(s, across, x1, y0, y1, c, 24) != 0 { x1 += 1 }
             // Letters hide the middle rows, so walk outwards while the row is still mostly its colour.

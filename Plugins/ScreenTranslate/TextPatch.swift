@@ -28,6 +28,11 @@ final class TextPatch: @unchecked Sendable {
     private let colorSpace: CGColorSpace
     /// The original's text painted over, transparent wherever there was none.
     private let erased: [UInt8]
+    /// Places in the patch that show nothing but the page, and the colour it has there now.
+    private let bare: [(x: Int, y: Int)]
+    private(set) var ground: PixelColor
+    /// The page behind it took on another colour, so it has to be drawn once more.
+    var needsColor = false
     private let useDarkLabel: Bool
     private let pictures: [CGImage?]
     private enum Anchor { case left, centre, right }
@@ -109,7 +114,7 @@ final class TextPatch: @unchecked Sendable {
         } else {
             anchor = .left
         }
-        let share: Int = isInside ? 85 : 45
+        let share: Int = isInside ? 74 : 45
         let growLeft = anchor == .left ? 0 : Int(left) * (anchor == .right && isBeside ? 80 : share) / 100
         let growRight = anchor == .right ? 0 : isOpen && anchor == .left ? max(0, Int(right) - lineH / 2) : Int(right) * (anchor == .left ? max(54, share) : share) / 100
         x -= growLeft; w += growLeft + (highlights.isEmpty ? growRight : isOpen ? growRight : max(0, min(Int(right) - lineH * 6 / 10, Int(right) * 9 / 10))) // tags keep their distance
@@ -159,6 +164,15 @@ final class TextPatch: @unchecked Sendable {
             for i in 0..<w * h where mask[i] != 0 { plain[i * 4] = 28; plain[i * 4 + 1] = 28; plain[i * 4 + 2] = 28 }
         }
         erased = plain
+        ground = block.background
+        var places: [(x: Int, y: Int)] = []
+        for row in Swift.stride(from: 1, to: h - 1, by: max(1, h / 6)) {
+            for col in Swift.stride(from: 1, to: w - 1, by: max(1, w / 12)) where mask[row * w + col] == 0 {
+                let i = ((y + row) * frame.width + x + col) * 4
+                if PixelColor((frame.bgra[i], frame.bgra[i + 1], frame.bgra[i + 2])).distance(to: block.background) <= 2 { places.append((col, row)) }
+            }
+        }
+        bare = places.count <= 12 ? places : (0..<12).map { places[$0 * places.count / 12] }
         pictures = block.pieces.map { piece in
             guard case .picture(let rect) = piece.content else { return nil }
             return frame.cgImage(rect.integral)
@@ -230,14 +244,14 @@ final class TextPatch: @unchecked Sendable {
     }
 
     /// The whole translation with the original's colours, highlights and emoji.
-    private func compose(_ answers: [String: String?], scale: CGFloat, tracking: CGFloat, padding: CGFloat) -> NSAttributedString {
+    private func compose(_ answers: [String: String?], scale: CGFloat, tracking: CGFloat, padding: CGFloat, isNarrow: Bool) -> NSAttributedString {
         let result = NSMutableAttributedString(), size = font.size * scale
         var weightIndex = 0, lastHighlight: TextStyle.Highlight?
         func attributes(_ style: TextStyle, _ text: String, _ weight: NSFont.Weight, isTag: Bool = false) -> [NSAttributedString.Key: Any] {
             var match = font
             match.weight = weight
             var a: [NSAttributedString.Key: Any] = [
-                .font: FontMatcher.font(for: match, text: text, size: size),
+                .font: FontMatcher.font(for: match, text: text, size: size, isNarrow: isNarrow),
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): useDarkLabel ? CGColor(gray: 1, alpha: 1) : cgColor(style.color),
             ]
             if tracking != 0 { a[NSAttributedString.Key(kCTKernAttributeName as String)] = tracking * size }
@@ -256,7 +270,8 @@ final class TextPatch: @unchecked Sendable {
                     let space = NSMutableAttributedString(string: " ", attributes: attributes(style, text, weights[0]))
                     space.removeAttribute(Self.highlightKey, range: NSRange(location: 0, length: 1))
                     // A tag's own margins count as well.
-                    var room = piece.gap + (style.highlight?.left ?? 0) * padding
+                    let gap = style.highlight == nil ? piece.gap : piece.gap * padding
+                    var room = gap + (style.highlight?.left ?? 0) * padding
                     if case .words = block.pieces[index - 1].content { room += lastHighlight.map { $0.right * padding } ?? 0 }
                     if room > size * 0.7 || room > piece.gap {
                         space.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: max(0, min(room, size * 3) * scale - size * 0.27), range: NSRange(location: 0, length: 1))
@@ -329,8 +344,8 @@ final class TextPatch: @unchecked Sendable {
         let top = baseline - font.size * 0.9, depth = CGFloat(height) - top
 
         struct Layout { var lines: [CTLine]; var pitch: CGFloat; var scale: CGFloat; var padding: CGFloat; var fits: Bool }
-        func layout(_ scale: CGFloat, _ tracking: CGFloat, _ padding: CGFloat, last isLast: Bool) -> Layout {
-            let string = compose(answers, scale: scale, tracking: tracking, padding: padding)
+        func layout(_ scale: CGFloat, _ tracking: CGFloat, _ padding: CGFloat, _ isNarrow: Bool, last isLast: Bool) -> Layout {
+            let string = compose(answers, scale: scale, tracking: tracking, padding: padding, isNarrow: isNarrow)
             let ends = [0, string.length - 1].map { (string.attribute(Self.highlightKey, at: $0, effectiveRange: nil) as? HighlightBox)?.value }
             let end = anchor == .left && lastTag != nil ? (ends[1]?.right ?? 0) * scale * padding - (firstTag?.left ?? 0) + (ends[0]?.left ?? 0) * scale * padding : 0
             let room = room - end
@@ -387,13 +402,24 @@ final class TextPatch: @unchecked Sendable {
             if case .words(_, let style, _) = piece.content { return style.highlight }
             return nil
         }.first
-        let steps: [(CGFloat, CGFloat)] = [(1, 0), (1, -0.015), (0.96, -0.015), (0.92, -0.02), (0.88, -0.02), (0.84, -0.02), (0.8, -0.02), (0.76, -0.02), (0.7, -0.02)] + (isBoxed || highlight != nil || count == 1 && text.count < 8 ? [(0.62, -0.03), (0.55, -0.03), (0.48, -0.03)] : [])
-        var best = layout(1, 0, 1, last: false)
-        // A tag first gives up some of its inner margin, then the size of its letters.
-        if highlight != nil { for padding in [0.85, 0.7] as [CGFloat] where !best.fits { best = layout(1, -0.01, padding, last: false) } }
-        for (i, step) in steps.enumerated() where !best.fits && i > 0 { best = layout(step.0, step.1, highlight != nil ? 0.7 : 1, last: i == steps.count - 1) }
+        // A little tighter first, then narrow letters of nearly the same size, and small ones last.
+        // A tag gives up some of its inner margin at the same time, so neither is lost.
+        var steps: [(scale: CGFloat, tracking: CGFloat, padding: CGFloat, isNarrow: Bool)] = highlight != nil
+            ? [(1, 0, 1, false), (1, -0.01, 0.9, false), (0.97, -0.01, 0.85, false), (0.94, -0.015, 0.8, false),
+               (1, 0, 0.85, true), (0.96, 0, 0.8, true), (0.92, 0, 0.8, true), (0.88, 0, 0.75, true), (0.84, 0, 0.75, true), (0.8, -0.01, 0.7, true), (0.75, -0.01, 0.7, true), (0.7, -0.02, 0.7, true)]
+            : [(1, 0, 1, false), (1, -0.015, 1, false), (0.96, -0.015, 1, false), (0.92, -0.02, 1, false), (0.88, -0.02, 1, false),
+               (0.96, 0, 1, true), (0.92, 0, 1, true), (0.88, 0, 1, true), (0.84, 0, 1, true), (0.8, -0.01, 1, true), (0.75, -0.01, 1, true), (0.7, -0.02, 1, true)]
+        if isBoxed || highlight != nil || count == 1 && text.count < 8 { steps.append((0.62, -0.02, 0.7, true)) }
+        var best = layout(1, 0, 1, false, last: false)
+        for (i, step) in steps.enumerated().dropFirst() where !best.fits { best = layout(step.scale, step.tracking, step.padding, step.isNarrow, last: i == steps.count - 1) }
 
         var pixels = erased
+        if ground.distance(to: block.background) > 0, !useDarkLabel {
+            let change = zip(ground.bytes, block.background.bytes).map { Int($0) - Int($1) }
+            for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] == 255 {
+                for k in 0..<3 { pixels[i + k] = UInt8(max(0, min(255, Int(pixels[i + k]) + change[k]))) }
+            }
+        }
         let w = width, h = height
         return pixels.withUnsafeMutableBytes { p -> CGImage? in
             guard let c = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
@@ -484,6 +510,10 @@ final class TextPatch: @unchecked Sendable {
         visibleRows = f.visible != 0 ? Int(f.first)..<Int(f.last) : nil
         isStale = f.stale != 0
         missedFrames = f.visible != 0 ? 0 : missedFrames + 1
+        guard let rows = visibleRows, rows.count == height, bare.count > 3, y >= 0, y + height <= frame.height else { return }
+        let now = frame.colors(at: bare.map { (x + $0.x, y + $0.y) })
+        // The same new colour everywhere, not a picture passing behind it.
+        if let first = now.first, now.allSatisfy({ $0.distance(to: first) <= 3 }), first.distance(to: ground) > 3 { ground = first; needsColor = true }
     }
 
     /// Only the original text, without the spare room around it.

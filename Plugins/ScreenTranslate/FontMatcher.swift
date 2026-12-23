@@ -158,7 +158,11 @@ enum FontMatcher {
     }
 
     /// Same weight and style in the translated script.
-    static func font(for match: Match, text: String, size: CGFloat) -> NSFont {
+    static func font(for match: Match, text: String, size: CGFloat, isNarrow: Bool = false) -> NSFont {
+        // The system font has narrow letters of its own: easier to read than tiny ones.
+        if isNarrow, match.family == .system, !text.unicodeScalars.contains(where: { $0.value >= 0x590 && $0.value < 0x2000 || $0.value >= 0x2E80 }) {
+            return .systemFont(ofSize: size, weight: match.weight, width: .condensed)
+        }
         let base = font(match.family, match.weight, size, forCJK: text.contains { ScreenReader.isCJK($0) }) ?? .systemFont(ofSize: size, weight: match.weight)
         guard text.unicodeScalars.contains(where: { (0x900...0x97F).contains($0.value) }) else { return base }
         let w = match.weight.rawValue

@@ -183,7 +183,7 @@ enum ScreenReader {
                 parts[i] = LineAnalyser(frame: frame, line: found[i]).lines()
             }
         }
-        let lines = parts.flatMap { $0 }
+        let lines = joinRows(parts.flatMap { $0 })
         var blocks = groupIntoBlocks(lines, frame)
         // More of this paragraph may follow below: read it in one go next time.
         if area.maxY < CGFloat(frame.height) {
@@ -242,6 +242,31 @@ enum ScreenReader {
             }
         }
         return blocks
+    }
+
+    /// Recognition can end a line at a bracket and call the rest of it another one.
+    private static func joinRows(_ input: [StyledLine]) -> [StyledLine] {
+        var result: [StyledLine] = []
+        for line in input.sorted(by: { $0.rect.minX < $1.rect.minX }) {
+            guard tag(line) == nil, let first = line.pieces.first?.words?.first, let before = result.lastIndex(where: { other in
+                guard tag(other) == nil, let last = other.pieces.last?.words?.last, other.background.distance(to: line.background) <= 20 else { return false }
+                let a = other.rect, b = line.rect, size = max(other.em, line.em), gap = b.minX - a.maxX
+                let shared = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+                guard size > 0, shared > min(a.height, b.height) * 0.7, abs(a.height - b.height) < max(a.height, b.height) * 0.35,
+                      other.em == 0 || line.em == 0 || abs(other.em - line.em) < size * 0.15, gap > -size * 0.3 else { return false }
+                let isBracket = "「『【（(".contains(first) || "」』】）)、。".contains(last)
+                guard isBracket ? gap < size * 1.4 : gap < size * 0.3 && isCJK(first) && isCJK(last) else { return false }
+                if case .words(_, let x, _)? = other.pieces.last?.content, case .words(_, let y, _)? = line.pieces.first?.content { return x.looksLike(y) }
+                return false
+            }) else { result.append(line); continue }
+            let was = result[before]
+            result[before].pieces = join(was.pieces, line.pieces)
+            result[before].rect = was.rect.union(line.rect)
+            result[before].limits = CGRect(x: was.limits.minX, y: was.limits.minY, width: max(was.limits.maxX, line.limits.maxX) - was.limits.minX, height: was.limits.height)
+            result[before].em = max(was.em, line.em)
+            if line.sample.text.count > was.sample.text.count { result[before].sample = line.sample }
+        }
+        return result
     }
 
     /// The outline of a line that is nothing but tags.

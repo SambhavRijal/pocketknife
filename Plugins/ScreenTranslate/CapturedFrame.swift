@@ -39,6 +39,16 @@ final class CapturedFrame {
         self.surface = surface
     }
 
+    /// The colours at a few places, without copying the whole picture.
+    func colors(at points: [(x: Int, y: Int)]) -> [PixelColor] {
+        guard let buffer = sample.imageBuffer else { return [] }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else { return [] }
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        return points.map { let p = base + $0.y * stride + $0.x * 4; return PixelColor((p[0], p[1], p[2])) }
+    }
+
     private func copyPixels() -> [UInt8] {
         let buffer = sample.imageBuffer!
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
