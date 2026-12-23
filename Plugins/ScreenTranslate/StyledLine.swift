@@ -133,18 +133,19 @@ struct LineAnalyser {
     }
 
     /// The edge of a badge can be taken for the last letter of the name in front of it. Unlike a
-    /// letter it is filled for the whole height of the line.
+    /// letter it is filled over the height of the line, and wider than a stroke. Round corners
+    /// leave its first columns empty at the top and foot.
     private mutating func endBeforeBadge() {
         guard cells.count > 2, cells.allSatisfy({ $0.background.distance(to: base) <= 20 }) else { return }
-        let from = Int(cells[cells.count - 1].x0) - Int(rect.height * 0.5), to = min(frame.width - 1, Int(rect.maxX) + 4)
-        let y0 = Int32(rect.minY), y1 = Int32(rect.maxY)
+        let from = Int(cells[cells.count - 1].x0) - Int(rect.height * 0.5), to = min(frame.width - 1, Int(rect.maxX + rect.height * 0.5))
+        let y0 = Int32(rect.minY + rect.height * 0.2), y1 = Int32(rect.maxY - rect.height * 0.2), wide = max(5, Int(rect.height * 0.18))
         var run = 0
         for x in max(Int(cells[0].x1), from)..<max(from, to) {
             let i = (Int(rect.midY) * frame.width + x) * 4, c = [frame.bgra[i], frame.bgra[i + 1], frame.bgra[i + 2]]
             let isFilled = PixelColor((c[0], c[1], c[2])).distance(to: base) > 100 && frame.bgra.withUnsafeBufferPointer { lt_column_is($0.baseAddress, across, Int32(x), y0, y1, c, 24) != 0 }
             run = isFilled ? run + 1 : 0
-            guard run == 3 else { continue }
-            let end = CGFloat(x - 5)
+            guard run == wide else { continue }
+            let end = CGFloat(x - wide - 2)
             while cells.count > 1, (cells[cells.count - 1].x0 + cells[cells.count - 1].x1) / 2 > end { cells.removeLast() }
             if cells[cells.count - 1].x1 > end { cells[cells.count - 1].x1 = end; cells[cells.count - 1].colors = look(cells[cells.count - 1].x0, end) }
             rect.size.width = min(rect.width, end - rect.minX)
@@ -385,6 +386,12 @@ struct LineAnalyser {
         runs[runs.count - 1].isBarrier = true
         let n = runs.count - 2
         if runs[n].style == nil, runs[n].ground != nil { runs[n].isBarrier = true }
+        // The last letter of the name can reach into the badge.
+        guard let i = runs.lastIndex(where: { !$0.isBarrier }), runs[i].style != nil else { return }
+        let c = style.background.bytes, y0 = Int32(rect.minY + rect.height * 0.3), y1 = Int32(rect.minY + rect.height * 0.7)
+        var edge = Int32(min(runs[i].x1, CGFloat(frame.width)))
+        frame.bgra.withUnsafeBufferPointer { p in while CGFloat(edge) > runs[i].x0, lt_column_is(p.baseAddress, across, edge - 1, y0, y1, c, 60) != 0 { edge -= 1 } }
+        if CGFloat(edge) < runs[i].x1, CGFloat(edge) - 4 > runs[i].x0 { runs[i].x1 = CGFloat(edge) - 4 }
     }
 
     // MARK: Runs of the same look

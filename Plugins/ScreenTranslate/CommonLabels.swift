@@ -10,11 +10,11 @@ enum CommonLabels {
 
     /// Characters that text recognition mixes up, in words where only one of them makes sense.
     static func corrected(_ text: String) -> String {
-        guard text.contains(where: { "溝贈講ーロ".contains($0) }) else { return text }
+        guard text.contains(where: { "溝贈講晴ーロ".contains($0) }) else { return text }
         return mistakes.reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
 
-    private static let mistakes = [("溝入", "購入"), ("贈入", "購入"), ("講入", "購入"), ("溝読", "購読"), ("ー覧", "一覧"), ("ー般", "一般"), ("ー部", "一部"), ("ログアウ卜", "ログアウト")]
+    private static let mistakes = [("溝入", "購入"), ("贈入", "購入"), ("講入", "購入"), ("晴入", "購入"), ("溝読", "購読"), ("ー覧", "一覧"), ("ー般", "一般"), ("ー部", "一部"), ("ログアウ卜", "ログアウト")]
 
     private static let japanese = [
         "購入する": "Buy", "購入": "Buy", "購入履歴": "Purchase history", "今すぐ購入": "Buy now", "カートに入れる": "Add to cart", "カート": "Cart", "買い物かご": "Cart",
