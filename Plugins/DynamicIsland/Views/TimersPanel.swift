@@ -23,13 +23,11 @@ struct TimersPanel: View {
                               symbol: "stopwatch.fill", tint: .orange) { source.startStopwatch() }
             }
 
-            // Presets scroll sideways instead of being squeezed into one line.
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(options.presets, id: \.self) { minutes in
-                        IslandChip(title: "\(minutes) min", symbol: "timer") {
-                            source.startCountdown(minutes: Double(minutes))
-                        }
+            // As many lines as they need, so none is cut off at the edge.
+            IslandWrap(spacing: 6) {
+                ForEach(options.presets, id: \.self) { minutes in
+                    IslandChip(title: "\(minutes) min") {
+                        source.startCountdown(minutes: Double(minutes))
                     }
                 }
             }

@@ -80,12 +80,10 @@ struct ActivityCard: View {
     }
 
     private var actions: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(activity.actions) { action in
-                    IslandChip(title: action.title, symbol: action.symbol, prominent: action.isProminent) {
-                        action.run()
-                    }
+        IslandWrap(spacing: 6) {
+            ForEach(activity.actions) { action in
+                IslandChip(title: action.title, symbol: action.symbol, prominent: action.isProminent) {
+                    action.run()
                 }
             }
         }

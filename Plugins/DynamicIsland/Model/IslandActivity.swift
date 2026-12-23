@@ -29,7 +29,14 @@ enum IslandGlyph: Equatable {
         case .none: 0
         case .bar: 64
         case .text(let string, _): min(104, max(26, CGFloat(string.count) * 7.8))
-        case .countdown, .stopwatch: 56
+        // As wide as the time left needs, so it still fits beside a notch with icons close by.
+        case .countdown(let date, _):
+            switch date.timeIntervalSinceNow {
+            case ..<600: 34
+            case ..<3600: 37
+            default: 56
+            }
+        case .stopwatch: 56
         case .battery: 58
         default: 26
         }

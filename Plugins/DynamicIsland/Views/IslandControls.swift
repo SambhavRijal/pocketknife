@@ -118,6 +118,60 @@ extension View {
     }
 }
 
+/// Lays things out left to right and starts a new line when the next one wouldn't fit, so nothing is
+/// cut off at the edge.
+struct IslandWrap: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: rows.map(\.width).max() ?? 0,
+                      height: rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for index in row.items {
+                let size = size(of: subviews[index], width: bounds.width)
+                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2),
+                                      proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row {
+        var items: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func size(of view: LayoutSubview, width: CGFloat) -> CGSize {
+        let ideal = view.sizeThatFits(.unspecified)
+        return ideal.width <= width ? ideal : view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        for index in subviews.indices {
+            let size = size(of: subviews[index], width: width)
+            // Half a point of slack: the width comes back rounded.
+            if var last = rows.last, last.width + spacing + size.width <= width + 0.5 {
+                last.items.append(index)
+                last.width += spacing + size.width
+                last.height = max(last.height, size.height)
+                rows[rows.count - 1] = last
+            } else {
+                rows.append(Row(items: [index], width: size.width, height: size.height))
+            }
+        }
+        return rows
+    }
+}
+
 /// As tall as its content, and scrolls once that's more than `maxHeight`.
 struct FittedScroll<Content: View>: View {
     let maxHeight: CGFloat
@@ -153,6 +207,17 @@ struct IslandEmptyState: View {
     var symbol: String = "sparkles"
     var action: Action?
 
+    /// Beside the text, the button would squeeze it into a thin column.
+    private var isNarrow: Bool {
+        let config = IslandSettings.shared.config
+        return config.openWidth / max(1, config.textScale) < 400
+    }
+
+    @ViewBuilder
+    private var button: some View {
+        if let action { IslandChip(title: action.title, symbol: action.symbol, action: action.run) }
+    }
+
     var body: some View {
         HStack(spacing: IslandTheme.spaceM) {
             if IslandSettings.shared.config.companion {
@@ -172,12 +237,11 @@ struct IslandEmptyState: View {
                     .font(IslandTheme.font(.detail))
                     .foregroundStyle(IslandTheme.inkSoft)
                     .fixedSize(horizontal: false, vertical: true)
+                if isNarrow { button.padding(.top, 6) }
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: isNarrow ? .contain : .combine)
             Spacer(minLength: IslandTheme.spaceS)
-            if let action {
-                IslandChip(title: action.title, symbol: action.symbol, action: action.run)
-            }
+            if !isNarrow { button }
         }
         .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
     }

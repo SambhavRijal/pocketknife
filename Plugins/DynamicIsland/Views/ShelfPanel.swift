@@ -20,8 +20,8 @@ struct ShelfPanel: View {
             } else if store.items.isEmpty {
                 IslandEmptyState(title: "Nothing on the shelf", detail: emptyDetail, symbol: "tray.and.arrow.down.fill")
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                FittedScroll(maxHeight: 200, showsIndicators: true) {
+                    IslandWrap(spacing: 8) {
                         ForEach(store.items) { item in
                             ShelfItemView(item: item)
                         }

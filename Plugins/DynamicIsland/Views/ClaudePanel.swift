@@ -61,26 +61,24 @@ struct ClaudePanel: View {
                         .foregroundStyle(IslandTheme.inkSoft)
                 }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    IslandChip(title: chat.isCapturingScreen ? "Looking…" : "Look at my screen", symbol: "eye", prominent: true) {
-                        chat.lookAtScreen()
-                    }
-                    IslandChip(title: "Focus mode", symbol: "leaf.fill") {
-                        chat.send("Start a 25 minute focus timer and play my music.")
-                    }
-                    IslandChip(title: "Explain my clipboard", symbol: "doc.on.clipboard") {
-                        chat.askAboutClipboard("Explain this simply:")
-                    }
-                    IslandChip(title: "Summarise it", symbol: "text.append") {
-                        chat.askAboutClipboard("Summarise this in a few bullet points:")
-                    }
-                    IslandChip(title: "Fix the writing", symbol: "pencil.line") {
-                        chat.askAboutClipboard("Fix the grammar and make this read well. Reply with only the new text:")
-                    }
-                    IslandChip(title: "Translate to English", symbol: "character.bubble") {
-                        chat.askAboutClipboard("Translate this to natural English. Reply with only the translation:")
-                    }
+            IslandWrap(spacing: 6) {
+                IslandChip(title: chat.isCapturingScreen ? "Looking…" : "Look at my screen", symbol: "eye", prominent: true) {
+                    chat.lookAtScreen()
+                }
+                IslandChip(title: "Focus mode", symbol: "leaf.fill") {
+                    chat.send("Start a 25 minute focus timer and play my music.")
+                }
+                IslandChip(title: "Explain my clipboard", symbol: "doc.on.clipboard") {
+                    chat.askAboutClipboard("Explain this simply:")
+                }
+                IslandChip(title: "Summarise it", symbol: "text.append") {
+                    chat.askAboutClipboard("Summarise this in a few bullet points:")
+                }
+                IslandChip(title: "Fix the writing", symbol: "pencil.line") {
+                    chat.askAboutClipboard("Fix the grammar and make this read well. Reply with only the new text:")
+                }
+                IslandChip(title: "Translate to English", symbol: "character.bubble") {
+                    chat.askAboutClipboard("Translate this to natural English. Reply with only the translation:")
                 }
             }
         }
