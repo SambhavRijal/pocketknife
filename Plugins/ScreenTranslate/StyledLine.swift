@@ -519,6 +519,16 @@ struct LineAnalyser {
             let cell = cells[i]
             if !cell.isFaint, cell.character != "ー", !palette.contains(where: { cell.color.distance(to: $0) < 80 || tint(cell, $0) < 25 }), likeness(cell) < 0.85 { cells[i].isPicture = true; icons.insert(cell.x0) }
         }
+        // An icon right after a single letter, such as a crown.
+        if cells.count == 2, cells.allSatisfy({ ScreenReader.isCJK($0.character) && $0.background.distance(to: base) <= 20 }), cells[1].color.distance(to: cells[0].color) > 110, likeness(cells[1]) < 0.85 {
+            cells[1].isPicture = true; icons.insert(cells[1].x0)
+        }
+        // A logo in front, when part of it was taken for letters.
+        let logo = cells.prefix { !ScreenReader.isCJK($0.character) || "！".contains($0.character) }.count
+        if (1...9).contains(logo), logo < cells.count, cells.prefix(logo).contains(where: { $0.isPicture && !$0.isBar && $0.character.isLetter }), let text = cells[logo...].first(where: { $0.character.isLetter }),
+           cells.prefix(logo).contains(where: { $0.color.distance(to: text.color) > 150 }) {
+            for i in 0..<logo { cells[i].isPicture = true }
+        }
         // Whatever made it look like one: a cell that shows its own character is that character.
         for i in cells.indices.reversed() where cells[i].isPicture && !icons.contains(cells[i].x0) && ScreenReader.isCJK(cells[i].character) && cells[i].character.isLetter
             && (cells[i].colors.odd < 0.4 || cells[i].x1 - cells[i].x0 > em * 1.3) {
