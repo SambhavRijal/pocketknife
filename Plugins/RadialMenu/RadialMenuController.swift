@@ -97,6 +97,8 @@ final class RadialMenuController {
     private(set) var isOpen = false
     /// The slot under the pointer while the ring is open.
     private(set) var highlightedIndex: Int?
+    /// The label sits above the ring near the bottom of the screen.
+    private(set) var labelIsAbove = false
 
     // MARK: - Internals
 
@@ -429,7 +431,7 @@ final class RadialMenuController {
     private func open() {
         guard !isOpen else { return }
         presentedSlots = slots
-        center = NSEvent.mouseLocation
+        place(at: NSEvent.mouseLocation)
         openedAt = Date()
         highlightedIndex = nil
         isOpen = true
@@ -441,12 +443,36 @@ final class RadialMenuController {
         hosting.frame = NSRect(x: 0, y: 0, width: size, height: size)
         panel.contentView = hosting
         panel.setFrame(NSRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size), display: false)
-        panel.alphaValue = 1
+        // Through the animator, so a fade-out still running from the last ring can't win.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = 1
+        }
         panel.orderFrontRegardless()
         panel.makeKey() // non-activating: gets Esc without pulling focus from the frontmost app
 
         startTracking()
         installMonitors()
+    }
+
+    /// Centres the ring on the pointer. Near an edge the whole ring moves just inside the screen
+    /// and brings the pointer along, so the pointer always starts in the middle: what's drawn and
+    /// what a flick or click picks are the same everywhere.
+    private func place(at mouse: CGPoint) {
+        center = mouse
+        labelIsAbove = false
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        // Up to the menu bar (where the notch and the Dynamic Island are), but over the Dock.
+        var area = screen.frame
+        area.size.height = min(screen.visibleFrame.maxY, screen.frame.maxY - screen.safeAreaInsets.top) - area.minY
+        center = RadialGeometry.center(for: mouse, in: area)
+        labelIsAbove = RadialGeometry.labelGoesAbove(center: center, in: area)
+
+        guard hypot(center.x - mouse.x, center.y - mouse.y) > 0.5, let primary = NSScreen.screens.first else { return }
+        // Quartz counts from the top of the primary display.
+        CGWarpMouseCursorPosition(CGPoint(x: center.x, y: primary.frame.maxY - center.y))
+        // Without this the mouse feels stuck for a quarter of a second after the move.
+        CGAssociateMouseAndMouseCursorPosition(1)
     }
 
     /// Closes the ring without running anything.
@@ -458,8 +484,7 @@ final class RadialMenuController {
         }
         phase = .idle
         guard isOpen else { return }
-        isOpen = false
-        highlightedIndex = nil
+        isOpen = false // the picked action stays lit while the ring fades
         stopTracking()
         removeMonitors()
 
@@ -628,4 +653,8 @@ final class RadialMenuPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// macOS pushes a window that reaches into the menu bar down below it. That moved the ring
+    /// away from the pointer while clicks were still measured from the pointer.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }

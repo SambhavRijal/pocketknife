@@ -469,21 +469,43 @@ struct RadialSlot: Codable, Identifiable, Hashable {
 /// Angles are in radians in SwiftUI coordinates (y down): slot 0 sits at the top,
 /// and the rest follow clockwise.
 enum RadialGeometry {
-    static let diameter: CGFloat = 196
+    static let diameter: CGFloat = 212
     static let radius: CGFloat = diameter / 2
     /// Centre button.
     static let centerDiameter: CGFloat = 42
     /// Releasing closer than this to the centre cancels.
     static let deadZone: CGFloat = 26
     /// Distance from the centre to each action button.
-    static let orbit: CGFloat = 69
+    /// Keeps the largest buttons, pointed at, clear of the rim and of each other.
+    static let orbit: CGFloat = 71
     static let buttonDiameter: CGFloat = 38
     static let wedgeInner: CGFloat = centerDiameter / 2 + 6
-    static let wedgeOuter: CGFloat = radius - 3
+    static let wedgeOuter: CGFloat = radius - 5
     /// A little past the rim still counts, so a quick flick doesn't miss; beyond this it cancels.
     static let outerReach: CGFloat = radius + 50
     /// The overlay window: the ring plus room for the title label and shadow.
     static let panelSize: CGFloat = diameter + 90
+
+    /// Space kept between the ring and the edge of the screen.
+    static let screenMargin: CGFloat = 8
+    /// Distance from the ring's centre to the middle of the label above or below it.
+    static let labelOffset: CGFloat = radius + 22
+    /// What the label needs past the ring, so it isn't cut off either.
+    static let labelRoom: CGFloat = 36
+
+    /// The ring's centre for a press at `point`: the point itself, or as near to it as the whole
+    /// ring fits in `area` (Cocoa coordinates).
+    static func center(for point: CGPoint, in area: CGRect) -> CGPoint {
+        let reach = radius + screenMargin
+        guard area.width >= reach * 2, area.height >= reach * 2 else { return CGPoint(x: area.midX, y: area.midY) }
+        return CGPoint(x: min(max(point.x, area.minX + reach), area.maxX - reach),
+                       y: min(max(point.y, area.minY + reach), area.maxY - reach))
+    }
+
+    /// Whether the label goes above the ring because there's no room for it below.
+    static func labelGoesAbove(center: CGPoint, in area: CGRect) -> Bool {
+        center.y - radius - labelRoom < area.minY
+    }
 
     static func step(count: Int) -> Double {
         2 * .pi / Double(max(count, 1))

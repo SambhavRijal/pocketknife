@@ -172,12 +172,12 @@ struct RadialMenuSettingsView: View {
     private func move(_ index: Int, by delta: Int) {
         let target = index + delta
         guard controller.slots.indices.contains(index), controller.slots.indices.contains(target) else { return }
-        controller.slots.swapAt(index, target)
+        withAnimation(PKMotion.shift) { controller.slots.swapAt(index, target) }
     }
 
     private func delete(_ id: UUID) {
         guard controller.slots.count > RadialMenuController.minSlots else { return }
-        controller.slots.removeAll { $0.id == id }
+        withAnimation(PKMotion.shift) { controller.slots.removeAll { $0.id == id } }
     }
 
     private func addSlot() {
@@ -185,7 +185,7 @@ struct RadialMenuSettingsView: View {
         let used = Set(controller.slots.filter { $0.kind == .tool }.map(\.tool))
         let tool = ToolID.allCases.first { !used.contains($0.rawValue) } ?? .grabText
         let slot = RadialSlot.tool(tool)
-        controller.slots.append(slot)
+        withAnimation(PKMotion.shift) { controller.slots.append(slot) }
         editing = RadialSlotEditTarget(id: slot.id)
     }
 }
@@ -208,7 +208,7 @@ private struct RadialMenuPreview: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            RadialRingView(slots: slots, highlighted: hovered)
+            RadialRingView(slots: slots, highlighted: hovered, spread: appeared || PKMotion.reduceMotion ? 1 : 0.55)
                 .padding(18)
                 .background(
                     // A stand-in desktop, so "no background" still reads as a ring.
@@ -217,7 +217,7 @@ private struct RadialMenuPreview: View {
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
                         .opacity(RadialAppearance.shared.background == .disc ? 0 : 1)
                 )
-                .scaleEffect(appeared ? 1 : 0.3)
+                .scaleEffect(appeared || PKMotion.reduceMotion ? 1 : 0.88)
                 .opacity(appeared ? 1 : 0)
                 .contentShape(Circle())
                 .onContinuousHover { phase in
@@ -263,7 +263,7 @@ private struct RadialMenuPreview: View {
         appeared = false
         Task {
             try? await Task.sleep(for: .milliseconds(60))
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.62)) {
+            withAnimation(PKMotion.open) {
                 appeared = true
             }
         }
@@ -451,7 +451,7 @@ private struct RadialSlotForm: View {
                                 )
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PKPressStyle())
                         .help(name)
                     }
                 }
@@ -624,7 +624,7 @@ private struct RadialSlotForm: View {
             .overlay(Circle().strokeBorder(isSelected ? Color.primary.opacity(0.8) : .clear, lineWidth: 1.5))
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .help(option.title)
     }
 

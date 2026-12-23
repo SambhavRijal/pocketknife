@@ -19,6 +19,5 @@
     "Run shell commands",
     "Display brightness per screen",
     "Per-app volume and mute"
-  ],
-  "whatsNew": "First release in the Tool Store."
+  ]
 }

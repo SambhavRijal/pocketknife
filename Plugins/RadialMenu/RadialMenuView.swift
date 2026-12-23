@@ -10,8 +10,13 @@ struct RadialRingView: View {
     var highlighted: Int?
     /// Blur what's behind the window (the real overlay). The Settings preview uses a plain tint.
     var blursBehindWindow = false
+    /// How far the buttons have travelled out from the centre, 0…1, while the ring opens.
+    var spread: CGFloat = 1
 
     private let look = RadialAppearance.shared
+    /// Where the wedge is, in slots clockwise from the top. Keeps counting past a full turn, so
+    /// going from the last slot to the first moves one step instead of all the way back.
+    @State private var wedgeTurn: Double = 0
 
     var body: some View {
         let g = RadialGeometry.self
@@ -36,10 +41,12 @@ struct RadialRingView: View {
             }
 
             // A soft accent wash on the pointed-at wedge, like a menu's selection.
-            if look.showsWedge, !floating, let highlighted, slots.indices.contains(highlighted) {
-                RadialWedge(index: highlighted, count: slots.count, inner: g.wedgeInner, outer: g.wedgeOuter)
+            // It glides from one action to the next.
+            if look.showsWedge, !floating {
+                RadialWedge(turn: wedgeTurn, count: slots.count, inner: g.wedgeInner, outer: g.wedgeOuter)
                     .fill(Color.accentColor.opacity(0.14))
-                    .transition(.opacity)
+                    .opacity(isPointing ? 1 : 0)
+                    .animation(PKMotion.hover, value: isPointing)
             }
 
             ForEach(Array(slots.enumerated()), id: \.element.id) { index, slot in
@@ -48,7 +55,7 @@ struct RadialRingView: View {
                                  style: look.buttonStyle,
                                  floating: floating,
                                  blursBehindWindow: blursBehindWindow)
-                    .offset(g.offset(for: index, count: slots.count))
+                    .offset(offset(for: index))
             }
 
             if look.showsCenter {
@@ -56,7 +63,26 @@ struct RadialRingView: View {
             }
         }
         .frame(width: g.diameter, height: g.diameter)
-        .animation(.easeOut(duration: 0.12), value: highlighted)
+        .onChange(of: highlighted) { old, new in moveWedge(from: old, to: new) }
+    }
+
+    private var isPointing: Bool { highlighted.map { slots.indices.contains($0) } ?? false }
+
+    private func offset(for index: Int) -> CGSize {
+        let full = RadialGeometry.offset(for: index, count: slots.count)
+        return CGSize(width: full.width * spread, height: full.height * spread)
+    }
+
+    private func moveWedge(from old: Int?, to new: Int?) {
+        guard let new else { return }
+        let count = Double(max(slots.count, 1))
+        // The shorter way round.
+        let step = (Double(new) - wedgeTurn).remainder(dividingBy: count)
+        if old == nil {
+            wedgeTurn += step // it fades in where the pointer is
+        } else {
+            withAnimation(PKMotion.shift) { wedgeTurn += step }
+        }
     }
 }
 
@@ -84,11 +110,13 @@ struct RadialSlotButton: View {
                     .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
             }
             Image(systemName: slot.displaySymbol)
-                .font(.system(size: diameter * 0.36, weight: .medium))
+                // Media symbols are much wider than the rest at the same point size.
+                .font(.system(size: diameter * (slot.kind == .media ? 0.31 : 0.36), weight: .medium))
                 .foregroundStyle(iconColor(color))
         }
         .frame(width: diameter, height: diameter)
-        .scaleEffect(isHighlighted ? 1.08 : 1)
+        .scaleEffect(isHighlighted && !PKMotion.reduceMotion ? 1.08 : 1)
+        .animation(PKMotion.press, value: isHighlighted)
         .accessibilityLabel(slot.title)
     }
 
@@ -165,14 +193,20 @@ struct RadialCenterButton: View {
 
 /// An annular sector: one slot's wedge between two radii.
 struct RadialWedge: Shape {
-    let index: Int
+    /// The slot it covers, clockwise from the top. In between two slots while it glides.
+    var turn: Double
     let count: Int
     let inner: CGFloat
     let outer: CGFloat
 
+    var animatableData: Double {
+        get { turn }
+        set { turn = newValue }
+    }
+
     func path(in rect: CGRect) -> Path {
         let center = CGPoint(x: rect.midX, y: rect.midY)
-        let mid = RadialGeometry.angle(for: index, count: count)
+        let mid = -Double.pi / 2 + turn * RadialGeometry.step(count: count)
         let half = RadialGeometry.step(count: count) / 2
         let start = Angle(radians: mid - half)
         let end = Angle(radians: mid + half)
@@ -251,8 +285,9 @@ struct RadialMenuOverlayView: View {
                     .opacity(appeared ? 1 : 0)
             }
 
-            RadialRingView(slots: slots, highlighted: highlighted, blursBehindWindow: true)
-                .scaleEffect(appeared ? 1 : 0.92)
+            RadialRingView(slots: slots, highlighted: highlighted, blursBehindWindow: true,
+                           spread: appeared || PKMotion.reduceMotion ? 1 : 0.55)
+                .scaleEffect(appeared || PKMotion.reduceMotion ? 1 : 0.88)
                 .opacity(appeared ? 1 : 0)
 
             if look.showsLabel, let highlighted, slots.indices.contains(highlighted) {
@@ -264,17 +299,18 @@ struct RadialMenuOverlayView: View {
                     .background(.regularMaterial, in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
                     .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
-                    .offset(y: g.radius + 22)
-                    .transition(.opacity)
+                    .offset(y: controller.labelIsAbove ? -g.labelOffset : g.labelOffset)
+                    .transition(PKMotion.swapTransition)
                     .id(slots[highlighted].id)
             }
         }
         .frame(width: g.panelSize, height: g.panelSize)
-        .animation(.easeOut(duration: 0.12), value: highlighted)
+        .animation(PKMotion.swap, value: highlighted)
         .onAppear {
-            withAnimation(.easeOut(duration: 0.16)) {
-                appeared = true
-            }
+            withAnimation(PKMotion.open) { appeared = true }
+        }
+        .onChange(of: controller.isOpen) { _, isOpen in
+            if !isOpen { withAnimation(PKMotion.close) { appeared = false } }
         }
     }
 }
