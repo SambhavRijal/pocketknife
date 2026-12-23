@@ -328,6 +328,7 @@ struct LineAnalyser {
         var runs = self.runs()
         guard !runs.isEmpty, isReadable else { return [] }
         measureGaps(&runs)
+        keepBadge(&runs)
         var groups: [ArraySlice<Run>] = [], start = 0
         for i in runs.indices {
             if runs[i].isBarrier {
@@ -347,9 +348,20 @@ struct LineAnalyser {
             let isBeforeBar = group.endIndex < runs.count && runs[group.endIndex].isBarrier
             // One of several beside each other stays where it starts.
             let low = isAfterBar ? right(runs[group.startIndex - 1]) + 2 : group.startIndex > 0 && !isBeforeBar ? max(0, left(group.first!) - 4) : 0
-            let high = group.endIndex < runs.count ? left(runs[group.endIndex]) - (isBeforeBar ? 2 : em * 0.4) : CGFloat(frame.width)
+            let high = group.endIndex < runs.count ? left(runs[group.endIndex]) - (isBeforeBar ? runs[group.endIndex].ground != nil || runs[group.endIndex].style != nil ? em * 0.5 : 2 : em * 0.4) : CGFloat(frame.width)
             return line(Array(group), from: low, to: max(high, right(group.last!)), isFirst: group.startIndex == 0)
         }
+    }
+
+    /// A bright badge at the end that is in the reader's letters already stays as it is.
+    private func keepBadge(_ runs: inout [Run]) {
+        guard let last = runs.last, runs.count > 1, let style = last.style, style.highlight != nil, style.background.distance(to: base) > 150,
+              last.text.filter(\.isLetter).count > 3, !last.text.dropFirst().contains(where: { ScreenReader.isCJK($0) }), runs[0].style?.highlight == nil else { return }
+        // Its icon can be read as one odd letter in front.
+        if let first = last.text.first, ScreenReader.isCJK(first), let cell = cells.first(where: { $0.character == first && $0.x0 >= last.x0 - em * 0.4 }), likeness(cell) > 0.75 { return }
+        runs[runs.count - 1].isBarrier = true
+        let n = runs.count - 2
+        if runs[n].style == nil, runs[n].ground != nil { runs[n].isBarrier = true }
     }
 
     // MARK: Runs of the same look
@@ -579,7 +591,7 @@ struct LineAnalyser {
             guard after.isLetter || after.isNumber || "「『【（(\"“".contains(after), !"・･·.…".contains(before) else { continue }
             if "、。，．！？）」』】".contains(before), x1 - x0 < em * 1.1 { continue }
             // An opening bracket brings half a letter of space along.
-            if "「『【（(\"“".contains(after), x1 - x0 < em * ("、。，．！？）」』】".contains(before) ? 1.6 : 1) { continue }
+            if "「『【（(\"“".contains(after), x1 - x0 < em * ("、。，．！？）」』】".contains(before) ? 1.6 : 0.8) { continue }
             found[next] = (x0, x1)
         }
         return found
@@ -609,6 +621,7 @@ struct LineAnalyser {
     private func isText(_ runs: [Run]) -> Bool {
         guard !runs.isEmpty else { return false }
         // Menu and close buttons look exactly like these.
+        if runs.count == 1, runs[0].text.count == 1, runs[0].text.unicodeScalars.allSatisfy({ (0x3040...0x30FF).contains($0.value) }) { return false } // the initial of a profile
         if runs.count == 1, runs[0].text.count == 1, "三二一ニミ口ロエ工回田ノメ〆义米来円山へヘくハ八人入ムレし门凸凹".contains(runs[0].text) { return false }
         var isKnown = false
         for run in runs {

@@ -140,6 +140,8 @@ enum ScreenReader {
         /// Letters reach the edge, though what was recognised ends a little before it.
         func isCut(_ row: Int, _ rect: CGRect, _ distance: CGFloat) -> Bool {
             guard distance < rect.height * 0.8 else { return false }
+            // This close to the edge its lower half may be missing, on a tag even without a trace.
+            if distance < rect.height * 0.2 { return true }
             let x = Int(rect.minX), at = (row * frame.width + x) * 4
             return frame.bgra.withUnsafeBufferPointer { p in
                 lt_row_share(p.baseAddress, Int32(frame.width * 4), Int32(row), Int32(x), Int32(min(CGFloat(frame.width), rect.maxX)), [p[at], p[at + 1], p[at + 2]], 60) < 100
@@ -248,7 +250,12 @@ enum ScreenReader {
     private static func joinRows(_ input: [StyledLine]) -> [StyledLine] {
         var result: [StyledLine] = []
         for line in input.sorted(by: { $0.rect.minX < $1.rect.minX }) {
-            guard tag(line) == nil, let first = line.pieces.first?.words?.first, let before = result.lastIndex(where: { other in
+            // Where lines above or below start as well, it is the next column.
+            let isColumn = input.contains { other in
+                let away = abs(other.rect.midY - line.rect.midY)
+                return away > line.rect.height * 0.7 && away < line.rect.height * 6 && abs(other.rect.minX - line.rect.minX) < line.rect.height * 0.6
+            }
+            guard !isColumn, tag(line) == nil, let first = line.pieces.first?.words?.first, let before = result.lastIndex(where: { other in
                 guard tag(other) == nil, let last = other.pieces.last?.words?.last, other.background.distance(to: line.background) <= 20 else { return false }
                 let a = other.rect, b = line.rect, size = max(other.em, line.em), gap = b.minX - a.maxX
                 let shared = min(a.maxY, b.maxY) - max(a.minY, b.minY)
