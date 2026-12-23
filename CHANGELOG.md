@@ -3,6 +3,22 @@
 Each section becomes the GitHub release notes for its version, which Pocketknife shows in its
 update window. Write for people using the app. Headings (`###`) and `- ` bullets are rendered.
 
+## 0.4.0
+
+### Smoother everywhere
+- The menu, Settings and every built-in tool now move the way the Dynamic Island does. The menu grows and shrinks softly when you change tabs, and its top edge stays still under the icon.
+- Pages, selections and cards that open glide into place, and buttons give a little when you press them. With Reduce Motion on, all of this becomes a simple fade.
+- The Tool Store has matching updates for Radial Menu, Quick Panel and Keyboard Sounds. Radial Menu now stays on your pointer at the edges of the screen, so the button you see is the button you get.
+
+### Tidier spacing
+- Cards no longer shift sideways when a mouse is connected and the menu has to scroll.
+- Icons, labels, switches and cards line up across the menu and Settings, and the lines between rows show on every display.
+- The weather icon, tool titles and unavailable buttons are easier to see in light mode.
+
+### Fixes
+- When Settings opens on a page further down the list, the sidebar now scrolls to it.
+- The open menu stays where it is if you start using another display.
+
 ## 0.3.1
 
 ### Fixes
