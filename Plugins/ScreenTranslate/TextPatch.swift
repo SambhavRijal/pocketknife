@@ -28,6 +28,8 @@ final class TextPatch: @unchecked Sendable {
     private let colorSpace: CGColorSpace
     /// The original's text painted over, transparent wherever there was none.
     private let erased: [UInt8]
+    /// What stays visible in the patch, like a text that wasn't read: nothing is drawn over it.
+    private let kept: [Bool]
     /// Places in the patch that show nothing but the page, and the colour it has there now.
     private let bare: [(x: Int, y: Int)]
     private(set) var ground: PixelColor
@@ -164,6 +166,16 @@ final class TextPatch: @unchecked Sendable {
             for i in 0..<w * h where mask[i] != 0 { plain[i * 4] = 28; plain[i * 4 + 1] = 28; plain[i * 4 + 2] = 28 }
         }
         erased = plain
+        var rest = [Bool](repeating: false, count: w * h), restCount = 0
+        let own = block.background, from = (y * frame.width + x) * 4, across = frame.width * 4
+        frame.bgra.withUnsafeBufferPointer { p in mask.withUnsafeBufferPointer { mask in rest.withUnsafeMutableBufferPointer { rest in
+            for row in 0..<h { for col in 0..<w where mask[row * w + col] == 0 {
+                let i = from + row * across + col * 4
+                if PixelColor((p[i], p[i + 1], p[i + 2])).distance(to: own) > 110 { rest[row * w + col] = true; restCount += 1 }
+            } }
+        } } }
+        // On a photo or drawing there is something everywhere.
+        kept = restCount * 5 < w * h ? rest : []
         ground = block.background
         var places: [(x: Int, y: Int)] = []
         for row in Swift.stride(from: 1, to: h - 1, by: max(1, h / 6)) {
@@ -327,7 +339,7 @@ final class TextPatch: @unchecked Sendable {
         let count = block.lines.count
         let blockLeft = block.rect.minX - CGFloat(x), blockRight = block.rect.maxX - CGFloat(x)
         let middle = (blockLeft + blockRight) / 2, end = CGFloat(width) - 2
-        let room: CGFloat
+        var room: CGFloat
         switch anchor {
         case .left: room = end - inkLeft
         case .centre: room = 2 * min(middle - 2, end - middle)
@@ -410,24 +422,16 @@ final class TextPatch: @unchecked Sendable {
             : [(1, 0, 1, false), (1, -0.015, 1, false), (0.96, -0.015, 1, false), (0.92, -0.02, 1, false), (0.88, -0.02, 1, false),
                (0.96, 0, 1, true), (0.92, 0, 1, true), (0.88, 0, 1, true), (0.84, 0, 1, true), (0.8, -0.01, 1, true), (0.75, -0.01, 1, true), (0.7, -0.02, 1, true)]
         if isBoxed || highlight != nil || count == 1 && text.count < 8 { steps.append((0.62, -0.02, 0.7, true)) }
+        func fitted() -> Layout {
         var best = layout(1, 0, 1, false, last: false)
         for (i, step) in steps.enumerated().dropFirst() where !best.fits { best = layout(step.scale, step.tracking, step.padding, step.isNarrow, last: i == steps.count - 1) }
-
-        var pixels = erased
-        if ground.distance(to: block.background) > 0, !useDarkLabel {
-            let change = zip(ground.bytes, block.background.bytes).map { Int($0) - Int($1) }
-            for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] == 255 {
-                for k in 0..<3 { pixels[i + k] = UInt8(max(0, min(255, Int(pixels[i + k]) + change[k]))) }
-            }
+        return best
         }
-        let w = width, h = height
-        return pixels.withUnsafeMutableBytes { p -> CGImage? in
-            guard let c = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                    space: colorSpace,
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-            else { return nil }
-            c.setShouldSmoothFonts(true)
+        var best = fitted()
+        /// Where every line goes: from the left, and up from the lower edge.
+        func place(_ best: Layout) -> [(CTLine, CGFloat, CGFloat)] {
             let isTags = count == 1 && block.pieces.allSatisfy { if case .words(_, let style, _) = $0.content { style.highlight != nil } else { false } }
+            var placed: [(CTLine, CGFloat, CGFloat)] = []
             // A smaller tag still starts where the original did.
             for (i, line) in best.lines.enumerated() {
                 let first = (CTLineGetGlyphRuns(line) as! [CTRun]).first.flatMap { (CTRunGetAttributes($0) as NSDictionary)[Self.highlightKey] as? HighlightBox }?.value
@@ -443,11 +447,56 @@ final class TextPatch: @unchecked Sendable {
                 }
                 // Smaller text is centred where the original line was, not left hanging at its foot.
                 let lift = best.lines.count == count ? font.size * (1 - best.scale) * 0.36 : 0
-                var base = CGFloat(h) - (baseline - lift + CGFloat(i) * best.pitch).rounded()
+                var base = CGFloat(height) - (baseline - lift + CGFloat(i) * best.pitch).rounded()
                 if isTags, let box = highlight?.rect { // capitals in the middle of it
                     let capitals = CTFontGetCapHeight(FontMatcher.font(for: font, text: "A", size: font.size * best.scale) as CTFont)
-                    base = (CGFloat(h) - (box.midY - originalY) - capitals / 2).rounded()
+                    base = (CGFloat(height) - (box.midY - originalY) - capitals / 2).rounded()
                 }
+                placed.append((line, start, base))
+            }
+            return placed
+        }
+        /// The first thing in the way of the new letters.
+        func obstacle(_ placed: [(CTLine, CGFloat, CGFloat)], _ scale: CGFloat) -> CGFloat? {
+            guard !kept.isEmpty else { return nil }
+            var nearest: CGFloat?
+            for (line, start, base) in placed {
+                let wide = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+                let x0 = max(0, Int(start)), x1 = min(width, Int(start + wide)), foot = height - Int(base)
+                let y0 = max(0, foot - Int(font.size * scale * 0.7)), y1 = min(height, foot)
+                guard x0 < x1, y0 < y1 else { continue }
+                // One column can be a speck.
+                if let hit = (x0..<x1).first(where: { x in (y0..<y1).reduce(0) { $0 + (kept[$1 * width + x] ? 1 : 0) } > 2 }) { nearest = min(nearest ?? .infinity, CGFloat(hit)) }
+            }
+            return nearest
+        }
+        var placed = place(best)
+        if let hit = obstacle(placed, best.scale) {
+            // Once more with less room. If that isn't enough the original stays: better than two texts on top of each other.
+            let less = hit - font.size * 0.3 - inkLeft
+            guard anchor == .left, less > (blockRight - blockLeft) * 0.5, less < room else { return nil }
+            room = less
+            best = fitted()
+            placed = place(best)
+            if obstacle(placed, best.scale) != nil { return nil }
+        }
+
+
+        var pixels = erased
+        if ground.distance(to: block.background) > 0, !useDarkLabel {
+            let change = zip(ground.bytes, block.background.bytes).map { Int($0) - Int($1) }
+            for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] == 255 {
+                for k in 0..<3 { pixels[i + k] = UInt8(max(0, min(255, Int(pixels[i + k]) + change[k]))) }
+            }
+        }
+        let w = width, h = height
+        return pixels.withUnsafeMutableBytes { p -> CGImage? in
+            guard let c = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: colorSpace,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            else { return nil }
+            c.setShouldSmoothFonts(true)
+            for (line, start, base) in placed {
                 drawHighlights(line, c, start, base, best.scale, best.padding)
                 c.textPosition = CGPoint(x: start, y: base)
                 CTLineDraw(line, c)

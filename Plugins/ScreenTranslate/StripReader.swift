@@ -9,6 +9,8 @@ struct ReadLine: @unchecked Sendable {
     var rect: CGRect
     /// It was read into the next line of its row, and ends where that starts.
     var isShortened = false
+    /// Where the lines just above and below start: a column beside this one begins there.
+    var starts: [CGFloat] = []
     let box: (Range<String.Index>) -> CGRect?
 
     init(text: String, confidence: Float, rect: CGRect, box: @escaping (Range<String.Index>) -> CGRect?) {

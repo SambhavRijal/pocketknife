@@ -31,7 +31,7 @@ final class TranslationDesk {
     func translate(_ texts: [String], from source: String, to target: String, deliver: @escaping Delivery) {
         var known: [String: String?] = [:], new: [String] = []
         for text in texts {
-            if let answer = cache[key(source, target, text)] { known.updateValue(clean(answer, text), forKey: text) } else { new.append(text) }
+            if let answer = CommonLabels.answer(text, from: source, to: target) { known.updateValue(answer, forKey: text) } else if let answer = cache[key(source, target, text)] { known.updateValue(clean(answer, text), forKey: text) } else { new.append(text) }
         }
         if !known.isEmpty { deliver(known) }
         guard !new.isEmpty else { return }

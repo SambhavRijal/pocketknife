@@ -47,6 +47,7 @@ struct LineAnalyser {
     }
 
     private let frame: CapturedFrame
+    private let starts: [CGFloat]
     private var rect: CGRect
     private var cells: [Cell] = []
     private var em: CGFloat = 0
@@ -62,6 +63,7 @@ struct LineAnalyser {
 
     init(frame: CapturedFrame, line: ReadLine) {
         self.frame = frame
+        starts = line.starts
         across = Int32(frame.width * 4)
         self.rect = Self.withoutBorder(line.rect.integral.intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height)), frame)
         // Between lines there is only background, so look a little further than the letters.
@@ -620,7 +622,8 @@ struct LineAnalyser {
             // After a full stop or bracket there is always some space.
             let before = cells[next - 1].character, after = cells[next].character
             guard after.isLetter || after.isNumber || "「『【（(\"“".contains(after), !"・･·.…".contains(before) else { continue }
-            if "、。，．！？）」』】".contains(before), x1 - x0 < em * 1.1 { continue }
+            let isStart = starts.contains { abs($0 - x1) < em * 0.2 }
+            if "、。，．！？）」』】".contains(before), x1 - x0 < em * (isStart ? 0.55 : 1.1) { continue }
             // An opening bracket brings half a letter of space along.
             if "「『【（(\"“".contains(after), x1 - x0 < em * ("、。，．！？）」』】".contains(before) ? 1.6 : 0.8) { continue }
             found[next] = (x0, x1)
@@ -976,6 +979,7 @@ struct LineAnalyser {
                 text += (text.isEmpty || isCJK ? "" : " ") + run.text
                 if !run.style!.looksLike(base.style!) { spans.append(TextSpan(text: run.text, style: run.style!)) }
             }
+            text = CommonLabels.corrected(text)
             pieces.append(TextPiece(content: .words(text, style: base.style!, spans: spans), gap: pieces.isEmpty ? 0 : first.gap))
             sentence = []
         }

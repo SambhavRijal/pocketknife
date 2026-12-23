@@ -175,6 +175,10 @@ enum ScreenReader {
                     && min(own.maxY, other.maxY) - max(own.minY, other.minY) > min(own.height, other.height) * 0.6
             }.map(\.minX).min()
             if let next { found[i].rect.size.width = next - own.minX; found[i].isShortened = true }
+            found[i].starts = found.map(\.rect).filter { other in
+                let away = abs(other.midY - own.midY)
+                return away > own.height * 0.7 && away < own.height * 3.5 && other.minX > own.minX + own.height && other.minX < own.maxX && abs(other.height - own.height) < own.height * 0.4
+            }.map(\.minX)
         }
         // Looking at every letter takes longer than reading them, so all lines are done at once.
         var parts = [[StyledLine]](repeating: [], count: found.count)
