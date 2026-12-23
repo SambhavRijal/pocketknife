@@ -32,7 +32,7 @@ struct QuickPanelTile: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 9)
         .padding(.bottom, 4)
-        .padding(.horizontal, 3)
+        .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(isHighlighted ? item.color.opacity(0.14) : Color.primary.opacity(0.04))
@@ -46,7 +46,7 @@ struct QuickPanelTile: View {
                 Text("\(number)")
                     .font(.system(size: 8.5, weight: .bold, design: .rounded))
                     .foregroundStyle(.secondary)
-                    .padding(5)
+                    .padding(7)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -59,6 +59,7 @@ struct QuickPanelTile: View {
 struct QuickPanelHUD: View {
     private let quickPanel = QuickPanel.shared
     private static let tileWidth: CGFloat = 72
+    @State private var appeared = false
 
     var body: some View {
         let items = quickPanel.presentedItems
@@ -90,7 +91,13 @@ struct QuickPanelHUD: View {
         .pkSurface(cornerRadius: 18, floating: true)
         .padding(14) // room for the shadow
         .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        .scaleEffect(appeared || PKMotion.reduceMotion ? 1 : 0.92)
         .fixedSize()
+        .animation(PKMotion.hover, value: quickPanel.highlightedIndex)
+        .onAppear { withAnimation(PKMotion.open) { appeared = true } }
+        .onChange(of: quickPanel.isOpen) { _, isOpen in
+            if !isOpen { withAnimation(PKMotion.close) { appeared = false } }
+        }
     }
 
     private func tile(_ item: QuickPanelItem, index: Int) -> some View {
@@ -134,7 +141,7 @@ struct QuickPanelPanel: View {
                         } label: {
                             QuickPanelTile(item: item, number: index + 1, isHighlighted: hoveredID == item.id)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PKPressStyle())
                         .onHover { inside in
                             if inside {
                                 hoveredID = item.id
@@ -220,7 +227,7 @@ struct QuickPanelSettingsView: View {
                         Text(item.title)
                         Spacer(minLength: 8)
                         Button {
-                            quickPanel.moveFavorite(item.id, by: -1)
+                            withAnimation(PKMotion.shift) { quickPanel.moveFavorite(item.id, by: -1) }
                         } label: {
                             Image(systemName: "chevron.up")
                         }
@@ -228,7 +235,7 @@ struct QuickPanelSettingsView: View {
                         .disabled(index == 0)
                         .help("Move up")
                         Button {
-                            quickPanel.moveFavorite(item.id, by: 1)
+                            withAnimation(PKMotion.shift) { quickPanel.moveFavorite(item.id, by: 1) }
                         } label: {
                             Image(systemName: "chevron.down")
                         }
@@ -236,7 +243,7 @@ struct QuickPanelSettingsView: View {
                         .disabled(index == favorites.count - 1)
                         .help("Move down")
                         Button {
-                            quickPanel.removeFavorite(item.id)
+                            withAnimation(PKMotion.shift) { quickPanel.removeFavorite(item.id) }
                         } label: {
                             Image(systemName: "minus.circle.fill")
                                 .foregroundStyle(.red)
@@ -262,7 +269,7 @@ struct QuickPanelSettingsView: View {
                             Text(item.title)
                             Spacer(minLength: 8)
                             Button {
-                                quickPanel.addFavorite(item.id)
+                                withAnimation(PKMotion.shift) { quickPanel.addFavorite(item.id) }
                             } label: {
                                 Image(systemName: "plus.circle.fill")
                                     .foregroundStyle(isFull ? Color.secondary : Color.green)

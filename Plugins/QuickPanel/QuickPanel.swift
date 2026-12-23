@@ -134,7 +134,8 @@ final class QuickPanel {
         panel.contentView = hosting
         panel.setFrame(Self.frame(for: size), display: false)
 
-        panel.alphaValue = 0
+        // Still fading out from last time: carry on from there instead of blinking.
+        if !panel.isVisible { panel.alphaValue = 0 }
         panel.orderFrontRegardless()
         panel.makeKey() // non-activating: gets the keys without stealing focus from the frontmost app
         NSAnimationContext.runAnimationGroup { context in
