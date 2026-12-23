@@ -265,6 +265,10 @@ targets:
       - path: Plugins/ScreenTranslate
         excludes:
           - "Info.plist"
+          - "Core/**"
+      # Per-pixel work on every frame: optimised even in Debug, or scrolling would stutter.
+      - path: Plugins/ScreenTranslate/Core
+        compilerFlags: "-O3"
     dependencies:
       - target: PocketknifeKit
         embed: false
@@ -284,6 +288,7 @@ targets:
       base:
         PRODUCT_NAME: ScreenTranslate
         PRODUCT_BUNDLE_IDENTIFIER: com.sambhavrijal.Pocketknife.tool.screenTranslate
+        SWIFT_OBJC_BRIDGING_HEADER: Plugins/ScreenTranslate/Core/ScreenTranslateCore.h
         WRAPPER_EXTENSION: bundle
         MARKETING_VERSION: 1.0.0
         CURRENT_PROJECT_VERSION: 1

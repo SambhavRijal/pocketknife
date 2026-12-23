@@ -1,47 +1,27 @@
 import AppKit
+import CoreMedia
 import Observation
 import SwiftUI
 import PocketknifeKit
 
-/// A translated block, ready to draw.
-struct TranslatedBlock: Identifiable {
-    let id: String
-    let rect: CGRect
-    let text: String
-    let fontSize: CGFloat
-    let lineCount: Int
-    let background: Color
-    let foreground: Color
-
-    init(block: ScreenTextBlock, translation: String, matchColors: Bool) {
-        // Stable across Live passes, so unchanged text doesn't flicker.
-        id = "\(Int(block.rect.minX / 4))-\(Int(block.rect.minY / 4))-\(block.text.hashValue)"
-        rect = block.rect
-        text = translation
-        fontSize = max(8, block.lineHeight * 0.8)
-        lineCount = block.lineCount
-        if matchColors {
-            background = Color(nsColor: block.background)
-            foreground = Color(nsColor: block.foreground)
-        } else {
-            background = Color.black.opacity(0.82)
-            foreground = .white
-        }
-    }
-}
-
-@Observable
-@MainActor
-final class OverlayModel {
-    var blocks: [TranslatedBlock] = []
-    var peeking = false
-}
-
-/// A click-through window covering one display, drawing translations over the original text.
-/// It sits above full-screen apps and videos, and ScreenReader leaves it out of its captures.
+/// A click-through window covering one display. It shows the captured frame with the translations
+/// inside it, in one commit, so text can never slide over the page. When there is nothing to
+/// translate on this display it stays fully transparent.
 @MainActor
 final class TranslationOverlayWindow: NSPanel {
-    private let model = OverlayModel()
+    struct Placement {
+        let id: Int
+        let image: CGImage
+        /// In capture pixels, top-left origin.
+        let rect: CGRect
+        /// The rows that are really visible, e.g. when half of it is under a fixed header.
+        let rows: Range<Int>
+        let height: Int
+    }
+
+    private let root = CALayer()
+    private var layers: [Int: CALayer] = [:]
+    private var shown: CMSampleBuffer?
 
     init(screen: NSScreen) {
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -51,89 +31,65 @@ final class TranslationOverlayWindow: NSPanel {
         hasShadow = false
         ignoresMouseEvents = true
         hidesOnDeactivate = false
+        animationBehavior = .none
         level = .screenSaver
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let hosting = NSHostingView(rootView: OverlayView(model: model))
-        hosting.frame = NSRect(origin: .zero, size: screen.frame.size)
-        contentView = hosting
+        let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        view.layer = root
+        view.wantsLayer = true
+        root.frame = view.bounds
+        root.contentsGravity = .resize
+        root.masksToBounds = true
+        contentView = view
         setFrame(screen.frame, display: false)
-        alphaValue = 0
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func show(_ blocks: [TranslatedBlock]) {
-        withAnimation(.easeOut(duration: 0.15)) {
-            model.blocks = blocks
-        }
-        if !isVisible || alphaValue < 1 {
-            orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.18
-                animator().alphaValue = 1
+    func show(_ frame: CapturedFrame, _ placements: [Placement]) {
+        let size = root.bounds.size
+        let sx = size.width / CGFloat(frame.width), sy = size.height / CGFloat(frame.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        root.contents = placements.isEmpty ? nil : frame.surface
+        shown = placements.isEmpty ? nil : frame.sample
+        var unused = Set(layers.keys)
+        for p in placements {
+            unused.remove(p.id)
+            let layer: CALayer
+            if let existing = layers[p.id] {
+                layer = existing
+            } else {
+                layer = CALayer()
+                layer.contentsGravity = .resize
+                layer.contents = p.image
+                root.addSublayer(layer)
+                layers[p.id] = layer
             }
+            let top = CGFloat(p.rows.lowerBound), count = CGFloat(p.rows.count), height = CGFloat(p.height)
+            layer.contentsRect = CGRect(x: 0, y: 1 - (top + count) / height, width: 1, height: count / height)
+            layer.frame = CGRect(x: p.rect.minX * sx, y: size.height - (p.rect.minY + top + count) * sy,
+                                 width: p.rect.width * sx, height: count * sy)
         }
+        for id in unused { layers.removeValue(forKey: id)?.removeFromSuperlayer() }
+        CATransaction.commit()
     }
 
     func setPeeking(_ peeking: Bool) {
-        withAnimation(.easeInOut(duration: 0.12)) {
-            model.peeking = peeking
-        }
+        alphaValue = peeking ? 0 : 1
     }
 
-    func fadeOut() {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            Task { @MainActor in self?.orderOut(nil) }
-        }
-    }
-}
-
-private struct OverlayView: View {
-    let model: OverlayModel
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-            ForEach(model.blocks) { block in
-                BlockView(block: block)
-            }
-        }
-        .opacity(model.peeking ? 0 : 1)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .ignoresSafeArea()
-    }
-}
-
-private struct BlockView: View {
-    let block: TranslatedBlock
-
-    var body: some View {
-        // Cover the original glyphs fully, including descenders and anti-aliasing.
-        let padX = max(2, block.fontSize * 0.18)
-        let padY = max(1, block.fontSize * 0.12)
-        let frame = block.rect.insetBy(dx: -padX, dy: -padY)
-
-        Text(block.text)
-            .font(.system(size: block.fontSize, weight: .medium))
-            .foregroundStyle(block.foreground)
-            .lineLimit(block.lineCount == 1 ? 1 : nil)
-            .minimumScaleFactor(0.4)
-            .multilineTextAlignment(.leading)
-            .padding(.horizontal, padX * 0.5)
-            .frame(width: frame.width, height: frame.height, alignment: block.lineCount == 1 ? .leading : .topLeading)
-            .background(RoundedRectangle(cornerRadius: min(4, frame.height * 0.2), style: .continuous).fill(block.background))
-            .position(x: frame.midX, y: frame.midY)
-            .transition(.opacity)
+    func dismiss() {
+        orderOut(nil)
+        root.contents = nil
+        shown = nil
     }
 }
 
 // MARK: - Control pill
 
 /// A small floating bar at the top of the screen while the overlay is up: what's being
-/// translated, Live state, and a close button. It's the only part that takes clicks.
+/// translated, Live state, and a close button. It fades out once the translation is showing.
 @MainActor
 final class TranslationControlPill: NSPanel {
     init() {
@@ -154,6 +110,14 @@ final class TranslationControlPill: NSPanel {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func setShown(_ shown: Bool) {
+        ignoresMouseEvents = !shown
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            animator().alphaValue = shown ? 1 : 0
+        }
+    }
 
     private func place(size: NSSize) {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main

@@ -8,9 +8,9 @@ final class ScreenTranslateSettings {
     static let shared = ScreenTranslateSettings()
 
     enum Mode: String, CaseIterable, Identifiable {
-        /// One snapshot; the overlay goes away on the next click, scroll or app switch.
+        /// Translates once; the original comes back on the next click, scroll or app switch.
         case snapshot
-        /// Keeps reading the screen and updating, for videos, games and scrolling pages.
+        /// Follows the screen: translations scroll with the page and new text is picked up.
         case live
 
         var id: String { rawValue }
@@ -18,20 +18,20 @@ final class ScreenTranslateSettings {
         var detail: String {
             switch self {
             case .snapshot: "Translates once. Click, scroll or switch apps to put the original back."
-            case .live: "Keeps following the screen, so subtitles, videos and scrolling pages stay translated until you turn it off."
+            case .live: "Translations move with the page as you scroll, and new text is picked up as it appears, until you turn it off."
             }
         }
     }
 
     /// Language to translate into (BCP-47, e.g. "en").
-    var targetLanguage: String { didSet { save(targetLanguage, "target") } }
+    var targetLanguage: String { didSet { save(targetLanguage, "target"); ScreenTranslator.shared.restart() } }
     /// "auto", or a language to read the screen as when automatic detection guesses wrong.
-    var sourceLanguage: String { didSet { save(sourceLanguage, "source") } }
+    var sourceLanguage: String { didSet { save(sourceLanguage, "source"); ScreenTranslator.shared.restart() } }
     var mode: Mode { didSet { save(mode.rawValue, "mode") } }
-    /// Seconds between reads in Live mode.
-    var liveInterval: Double { didSet { save(liveInterval, "liveInterval") } }
+    /// Seconds to wait between looks for new text in Live mode. Scrolling doesn't wait for it.
+    var liveInterval: Double { didSet { save(liveInterval, "lookInterval") } }
     /// Draw the translation in the colours of the text it covers, instead of a dark label.
-    var matchColors: Bool { didSet { save(matchColors, "matchColors") } }
+    var matchColors: Bool { didSet { save(matchColors, "matchColors"); ScreenTranslator.shared.restart() } }
     var showInMenuBar: Bool {
         didSet {
             save(showInMenuBar, "showInMenuBar")
@@ -43,9 +43,9 @@ final class ScreenTranslateSettings {
         let d = UserDefaults.standard
         targetLanguage = d.string(forKey: "screenTranslate.target") ?? "en"
         sourceLanguage = d.string(forKey: "screenTranslate.source") ?? "auto"
-        mode = d.string(forKey: "screenTranslate.mode").flatMap(Mode.init(rawValue:)) ?? .snapshot
-        let interval = d.double(forKey: "screenTranslate.liveInterval")
-        liveInterval = interval > 0 ? interval : 1.5
+        mode = d.string(forKey: "screenTranslate.mode").flatMap(Mode.init(rawValue:)) ?? .live
+        let interval = d.double(forKey: "screenTranslate.lookInterval")
+        liveInterval = interval > 0 ? interval : 0.3
         matchColors = d.object(forKey: "screenTranslate.matchColors") as? Bool ?? true
         showInMenuBar = d.object(forKey: "screenTranslate.showInMenuBar") as? Bool ?? true
     }

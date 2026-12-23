@@ -63,9 +63,9 @@ struct ScreenTranslateSettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 if settings.mode == .live {
-                    LabeledContent("Refresh every") {
+                    LabeledContent("Look for new text every") {
                         HStack {
-                            Slider(value: $settings.liveInterval, in: 0.5...5, step: 0.5)
+                            Slider(value: $settings.liveInterval, in: 0.1...2, step: 0.1)
                                 .frame(width: 180)
                             Text(String(format: "%.1f s", settings.liveInterval))
                                 .monospacedDigit()
