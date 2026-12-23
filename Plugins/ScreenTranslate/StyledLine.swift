@@ -47,7 +47,7 @@ struct LineAnalyser {
     }
 
     private let frame: CapturedFrame
-    private let rect: CGRect
+    private var rect: CGRect
     private var cells: [Cell] = []
     private var em: CGFloat = 0
     private let across: Int32
@@ -116,6 +116,28 @@ struct LineAnalyser {
         isCJK = wide.count * 2 > cells.count
         hasCJK = wide.count * 4 > cells.count
         em = hasCJK ? wide[wide.count / 2] : rect.height * 0.8
+        levelOut()
+    }
+
+    /// A footnote or a big number in front makes the box of a line much taller than its letters.
+    private mutating func levelOut() {
+        let own = cells.filter { ScreenReader.isCJK($0.character) }
+        guard own.count > 5, em > 12, rect.height > em * 1.5, rect.height < em * 3 else { return }
+        let x0 = Int32(own[own.count / 5].x0), x1 = Int32(own[own.count - 1].x1), tall = Int((em * 1.1).rounded())
+        let top = Int(rect.minY), rows = Int(rect.height)
+        guard x1 > x0, rows > tall else { return }
+        let ink = frame.bgra.withUnsafeBufferPointer { p in
+            (top..<top + rows).map { 100 - Int(lt_row_share(p.baseAddress, across, Int32($0), x0, x1, base.bytes, 40)) }
+        }
+        func sum(_ k: Int) -> Int { ink[k..<k + tall].reduce(0, +) }
+        guard let best = (0...rows - tall).max(by: { sum($0) < sum($1) }) else { return }
+        var a = best, b = best + tall
+        // Up to the next empty row, but never into another line.
+        while a > 0, best - a < tall / 6, ink[a] > 0 { a -= 1 }
+        while b < rows, b - best - tall < tall / 6, ink[b - 1] > 0 { b += 1 }
+        rect = CGRect(x: rect.minX, y: rect.minY + CGFloat(a), width: rect.width, height: CGFloat(b - a))
+        foot = min(foot, rect.maxY)
+        for i in cells.indices { cells[i].colors = look(cells[i].x0, cells[i].x1) }
     }
 
     /// The outline of a button can be read along with its label. It isn't part of the text.
@@ -374,8 +396,8 @@ struct LineAnalyser {
         }
         // The same when it looks like a letter, a speech bubble like 口, or like no letter at all.
         if cells.count > 2, !cells[0].isPicture, cells[0].character.isLetter {
-            let first = cells[0], isCount = cells[1].character.isNumber && blank(between: first, cells[1]) > em * 0.3 && hasCJK
-            if isCount && ("口ロ回田日目凸".contains(first.character) || !ScreenReader.isCJK(first.character) && likeness(first) < 0.9)
+            let first = cells[0], isCount = cells[1].character.isNumber && blank(between: first, cells[1]) > em * 0.2
+            if cells[1].character.isNumber && "口ロ回".contains(first.character) && likeness(first) < 0.8 || isCount && ("口ロ回田日目凸".contains(first.character) || hasCJK && !ScreenReader.isCJK(first.character) && likeness(first) < 0.9)
                 || ScreenReader.isCJK(first.character) && !"ー一".contains(first.character) && rect.height > 20 && blank(between: first, cells[1]) > em * 0.2 && likeness(first) < 0.42 { cells[0].isPicture = true }
         }
         // Or it is much wider than the letters after it, as on a badge.

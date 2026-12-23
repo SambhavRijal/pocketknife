@@ -223,6 +223,11 @@ enum ScreenReader {
             if let match {
                 blocks[match].pieces = join(blocks[match].pieces, line.pieces)
                 blocks[match].lines.append(r)
+                // The first line can begin after an icon or a footnote; the paragraph is as wide as all of them.
+                let own = blocks[match].limits, x = min(own.minX, line.limits.minX)
+                // Something can stand beside only one of its lines.
+                let end = max(blocks[match].lines.map(\.maxX).max()!, min(own.maxX, line.limits.maxX))
+                blocks[match].limits = CGRect(x: x, y: own.minY, width: end - x, height: own.height)
             } else {
                 blocks.append(ScreenTextBlock(pieces: line.pieces, lines: [r], sample: line.sample, lineStart: line.start, limits: line.limits, background: line.background, em: line.em))
             }

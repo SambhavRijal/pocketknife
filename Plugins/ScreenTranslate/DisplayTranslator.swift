@@ -319,14 +319,19 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                 guard $0.visibleRows != nil else { return false }
                 // Boxes of neighbours can touch; the same text overlaps for most of its length.
                 let shared = $0.textRect.insetBy(dx: 0, dy: 3).intersection(area.insetBy(dx: 0, dy: 3))
-                return !shared.isNull && shared.width > min($0.textRect.width, area.width) * 0.3
+                return !shared.isNull && (shared.width > min($0.textRect.width, area.width) * 0.3
+                    || shared.width > block.lineHeight && shared.height > block.lineHeight * 0.4) // never two on top of each other
             }
-            // Replace only outdated colours, or a part of the same paragraph.
-            if old.contains(where: { old in
-                let was = old.textRect
-                let isPart = area.width * 2 < was.width && area.height < was.height * 2
-                return !old.isStale && area.width * 5 <= was.width * 6 && (area.height * 5 <= was.height * 6 || isPart)
-            }) { continue }
+            // Of two readings of the same paragraph the one that covers more of it stays.
+            func size(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
+            var gain = size(area), loss: CGFloat = 0
+            for was in old {
+                let shared = size(was.textRect.intersection(area))
+                gain -= shared
+                if !was.isStale { loss += size(was.textRect) - shared }
+            }
+            let isOutdated = !old.isEmpty && old.allSatisfy(\.isStale)
+            if !old.isEmpty, !isOutdated, gain <= loss + max(size(area) * 0.12, block.lineHeight * block.lineHeight * 2) { continue }
             // Until the new one is drawn, keep showing the old translation of the same words.
             patches.removeAll { $0.visibleRows == nil && $0.text == patch.text }
             patch.replaces = old.map(\.id)

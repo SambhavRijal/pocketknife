@@ -15,26 +15,30 @@ struct ReadLine: @unchecked Sendable {
 enum StripReader {
     static func read(_ frame: CapturedFrame, area: CGRect, language: String) throws -> [ReadLine] {
         guard #available(macOS 15, *) else { return try readWhole(frame, area, language) }
-        let count = min(5, Int(area.height / 260))
+        // Vision overlooks lines in very flat pictures, so no strip is lower than this.
+        let shared: CGFloat = 112, lowest: CGFloat = 400
+        let count = min(5, Int((area.height - shared) / (lowest - shared)))
         guard count > 1 else { return try readTogether(frame, [area], language)[0] }
 
         // Strips share some rows, so a line at the edge of one is whole in the other.
-        let height = area.height / CGFloat(count), shared: CGFloat = 56
+        let height = ((area.height + shared * CGFloat(count - 1)) / CGFloat(count)).rounded(.up)
         let strips = (0..<count).map { i in
-            let y0 = i == 0 ? area.minY : (area.minY + CGFloat(i) * height - shared).rounded()
-            let y1 = i == count - 1 ? area.maxY : (area.minY + CGFloat(i + 1) * height + shared).rounded()
-            return CGRect(x: area.minX, y: y0, width: area.width, height: y1 - y0)
+            let y = i == count - 1 ? area.maxY - height : (area.minY + CGFloat(i) * (height - shared)).rounded()
+            return CGRect(x: area.minX, y: y, width: area.width, height: height)
         }
         let read = try readTogether(frame, strips, language)
-        var lines: [ReadLine] = [], cut: [ReadLine] = []
+        // How far from the edge of its strip each was read: further in, more of it was to be seen.
+        var lines: [ReadLine] = [], inside: [CGFloat] = [], cut: [ReadLine] = []
         for (i, strip) in strips.enumerated() {
             for line in read[i] {
+                let room = min(i > 0 ? line.rect.minY - strip.minY : 1e6, i < count - 1 ? strip.maxY - line.rect.maxY : 1e6)
                 // Near an edge the line can go on where this strip didn't look.
                 let margin = line.rect.height * 0.35
                 if i > 0 && line.rect.minY < strip.minY + margin || i < count - 1 && line.rect.maxY > strip.maxY - margin { cut.append(line); continue }
                 if let same = lines.firstIndex(where: { isSame($0.rect, line.rect) }) {
-                    if line.rect.width > lines[same].rect.width * 1.02 { lines[same] = line }
-                } else { lines.append(line) }
+                    let isWider = line.rect.width > lines[same].rect.width * 1.1, isNarrower = line.rect.width * 1.1 < lines[same].rect.width
+                    if isWider || !isNarrower && room > inside[same] { lines[same] = line; inside[same] = room }
+                } else { lines.append(line); inside.append(room) }
             }
         }
         // Letters taller than what the strips share are whole in neither of them.
