@@ -161,7 +161,7 @@ enum ScreenReader {
             }
         }
         var cut: CGFloat?, readFrom: Int?
-        var lines: [StyledLine] = [], cutOff: [Range<Int>] = []
+        var found: [(CGRect, VNRecognizedText)] = [], cutOff: [Range<Int>] = []
         for observation in request.results ?? [] {
             // Vision only answers 0.3, 0.5 or 1; a line with an emoji in it is always a 0.3.
             guard let candidate = observation.topCandidates(1).first, candidate.confidence > 0.25 else { continue }
@@ -178,8 +178,17 @@ enum ScreenReader {
                 cut = min(cut ?? rect.minY, rect.minY)
                 continue
             }
-            lines += LineAnalyser(frame: frame, rect: rect, candidate: candidate, place: onScreen).lines()
+            found.append((rect, candidate))
         }
+        // Looking at every letter takes longer than reading them, so all lines are done at once.
+        var parts = [[StyledLine]](repeating: [], count: found.count)
+        parts.withUnsafeMutableBufferPointer { parts in
+            nonisolated(unsafe) let parts = parts, found = found
+            DispatchQueue.concurrentPerform(iterations: found.count) { i in
+                parts[i] = LineAnalyser(frame: frame, rect: found[i].0, candidate: found[i].1, place: onScreen).lines()
+            }
+        }
+        let lines = parts.flatMap { $0 }
         var blocks = groupIntoBlocks(lines, frame)
         // More of this paragraph may follow below: read it in one go next time.
         if area.maxY < CGFloat(frame.height) {
@@ -201,8 +210,8 @@ enum ScreenReader {
     /// or menu stay separate: a line only continues when the one before it was full.
     static func groupIntoBlocks(_ input: [StyledLine], _ frame: CapturedFrame) -> [ScreenTextBlock] {
         var blocks: [ScreenTextBlock] = []
-        for line in input.sorted(by: { ($0.rect.minY, $0.rect.minX) < ($1.rect.minY, $1.rect.minX) }) {
-            let r = line.rect
+        for line in joinTags(input).sorted(by: { ($0.rect.minY, $0.rect.minX) < ($1.rect.minY, $1.rect.minX) }) {
+            let r = line.rect, isTag = tag(line) != nil
             let match = blocks.lastIndex { block in
                 let last = block.lines[block.lines.count - 1], height = last.height
                 let gap = r.minY - last.maxY
@@ -214,6 +223,7 @@ enum ScreenReader {
                 let wasFull = (width > height * 10 || width > height * 8.5 && gap < height * 0.25 || width > height * 7 && r.width < width * 0.6 && gap < height * 0.4) && width > whole * 0.8 && width > r.width * 0.8
                 // Raised footnote marks make a line look taller.
                 let isSameSize = abs(r.height - height) < height * (width > height * 15 && r.width > height * 15 ? 0.5 : 0.3)
+                if isTag { return false }
                 return isSameSize && gap > -height * 0.4 && gap < height * 0.65
                     && (sameLeft || sameCentre) && wasFull
                     && block.limits.maxX > r.maxX && continues(block, line) && !isDivided(last, r, line.background, frame)
@@ -226,6 +236,38 @@ enum ScreenReader {
             }
         }
         return blocks
+    }
+
+    /// The outline of a line that is nothing but tags.
+    private static func tag(_ line: StyledLine) -> CGRect? {
+        var all: CGRect?
+        for piece in line.pieces {
+            guard case .words(_, let style, let spans) = piece.content, spans.isEmpty, let h = style.highlight else { return nil }
+            all = all?.union(h.rect) ?? h.rect
+        }
+        return all
+    }
+
+    /// Tags beside each other are laid out together: one that grows moves the next one along.
+    private static func joinTags(_ input: [StyledLine]) -> [StyledLine] {
+        var result: [StyledLine] = []
+        for line in input.sorted(by: { $0.rect.minX < $1.rect.minX }) {
+            guard let own = tag(line) else { result.append(line); continue }
+            let before = result.lastIndex { other in
+                guard let r = tag(other) else { return false }
+                return abs(r.midY - own.midY) < own.height * 0.15 && abs(r.height - own.height) < own.height * 0.2
+                    && own.minX >= r.maxX && own.minX - r.maxX < own.height * 1.2 && other.background.distance(to: line.background) <= 20
+            }
+            guard let before, let r = tag(result[before]) else { result.append(line); continue }
+            var next = line.pieces
+            next[0].gap = own.minX - r.maxX
+            result[before].pieces += next
+            result[before].rect = result[before].rect.union(line.rect)
+            let limits = result[before].limits
+            result[before].limits = CGRect(x: limits.minX, y: limits.minY, width: max(limits.maxX, line.limits.maxX) - limits.minX, height: limits.height)
+            if line.sample.text.count > result[before].sample.text.count { result[before].sample = line.sample }
+        }
+        return result
     }
 
     /// A thin line between two rows makes them a list.

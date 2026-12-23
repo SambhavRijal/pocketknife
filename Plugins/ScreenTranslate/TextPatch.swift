@@ -95,7 +95,8 @@ final class TextPatch: @unchecked Sendable {
             let isCentred = rest.contains { abs($0.minX - rest.first!.minX) > block.lineHeight * 0.6 } || abs(block.lines[0].minX - rest.first!.minX) > block.lineHeight * 0.6 && abs(block.lines[0].midX - rest.first!.midX) < block.lineHeight * 0.4
             anchor = isCentred ? .centre : .left
         } else if !highlights.isEmpty && !isInside {
-            anchor = .left // a tag stays where it starts
+            // A tag stays where it starts, or ends when there is only room in front of it.
+            anchor = Int(right) < w && left > right * 2 && Int(left) > lineH * 3 && block.pieces.count == 1 ? .right : .left
         } else if isInside || left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) {
             anchor = .centre
         } else if Int(right) < lineH && Int(left) > lineH * 3 && w < lineH * 9 {
@@ -104,9 +105,9 @@ final class TextPatch: @unchecked Sendable {
             anchor = .left
         }
         let share: Int = isInside ? 85 : 45
-        let growLeft = anchor == .left ? 0 : Int(left) * (anchor == .right && isBeside ? 80 : share) / 100
+        let growLeft = anchor == .left ? 0 : anchor == .right && !highlights.isEmpty ? max(0, Int(left) - lineH) : Int(left) * (anchor == .right && isBeside ? 80 : share) / 100
         let growRight = anchor == .right ? 0 : isOpen && anchor == .left ? max(0, Int(right) - lineH / 2) : Int(right) * (anchor == .left ? max(54, share) : share) / 100
-        x -= growLeft; w += growLeft + (highlights.isEmpty ? growRight : isOpen ? growRight : min(growRight, Int(right) * 3 / 10)) // tags keep their distance
+        x -= growLeft; w += growLeft + (highlights.isEmpty ? growRight : isOpen ? growRight : max(0, min(Int(right) - lineH * 6 / 10, Int(right) * 9 / 10))) // tags keep their distance
         indent = count > 1 && anchor == .left ? max(0, block.lines[0].minX - blockLeft) : 0
 
         self.block = block; self.text = block.text
@@ -224,7 +225,7 @@ final class TextPatch: @unchecked Sendable {
     }
 
     /// The whole translation with the original's colours, highlights and emoji.
-    private func compose(_ answers: [String: String?], scale: CGFloat, tracking: CGFloat) -> NSAttributedString {
+    private func compose(_ answers: [String: String?], scale: CGFloat, tracking: CGFloat, padding: CGFloat) -> NSAttributedString {
         let result = NSMutableAttributedString(), size = font.size * scale
         var weightIndex = 0
         func attributes(_ style: TextStyle, _ text: String, _ weight: NSFont.Weight, isTag: Bool = false) -> [NSAttributedString.Key: Any] {
@@ -249,8 +250,8 @@ final class TextPatch: @unchecked Sendable {
                     let space = NSMutableAttributedString(string: " ", attributes: attributes(style, text, weights[0]))
                     space.removeAttribute(Self.highlightKey, range: NSRange(location: 0, length: 1))
                     // A tag's own margins count as well.
-                    var room = piece.gap + (style.highlight?.left ?? 0)
-                    if case .words(_, let before, let inside) = block.pieces[index - 1].content { room += (inside.last?.style ?? before).highlight?.right ?? 0 }
+                    var room = piece.gap + (style.highlight?.left ?? 0) * padding
+                    if case .words(_, let before, let inside) = block.pieces[index - 1].content { room += (inside.last?.style ?? before).highlight.map { $0.right * padding } ?? 0 }
                     if room > size * 0.7 || room > piece.gap {
                         space.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: max(0, min(room, size * 3) * scale - size * 0.27), range: NSRange(location: 0, length: 1))
                     }
@@ -300,33 +301,38 @@ final class TextPatch: @unchecked Sendable {
         case .right: room = inkRight - 2
         }
         guard room > 4 else { return nil }
+        // Room for the end of the last tag.
+        var lastTag: TextStyle.Highlight?
+        if case .words(_, let style, _)? = block.pieces.last?.content, count == 1 { lastTag = style.highlight }
         let pitch = count > 1 ? (block.lines[count - 1].midY - block.lines[0].midY) / CGFloat(count - 1) : 0
         /// From the top of the first line to the lowest place a letter may reach.
         let top = baseline - font.size * 0.9, depth = CGFloat(height) - top
 
-        struct Layout { var lines: [CTLine]; var pitch: CGFloat; var scale: CGFloat; var fits: Bool }
-        func layout(_ scale: CGFloat, _ tracking: CGFloat, last isLast: Bool) -> Layout {
-            let string = compose(answers, scale: scale, tracking: tracking)
+        struct Layout { var lines: [CTLine]; var pitch: CGFloat; var scale: CGFloat; var padding: CGFloat; var fits: Bool }
+        func layout(_ scale: CGFloat, _ tracking: CGFloat, _ padding: CGFloat, last isLast: Bool) -> Layout {
+            let end = anchor == .left ? (lastTag?.right ?? 0) * scale * padding - (block.pieces.count > 1 || lastTag == nil ? 0 : (lastTag?.left ?? 0) * (1 - scale * padding)) : 0
+            let room = room - end
+            let string = compose(answers, scale: scale, tracking: tracking, padding: padding)
             let setter = CTTypesetterCreateWithAttributedString(string), total = string.length
             let tight = font.size * scale * 1.22
             // English needs less space between lines than Japanese, which can make room for one more.
             var allowed = count, step = pitch
-            var ranges = breakLines(setter, total, count == 1 ? 1 : .max)
-            if ranges.count > count || !fits(setter, ranges) {
-                ranges = breakLines(setter, total, .max)
+            var ranges = breakLines(setter, total, count == 1 ? 1 : .max, room)
+            if ranges.count > count || !fits(setter, ranges, room) {
+                ranges = breakLines(setter, total, .max, room)
                 let most = max(count, Int((depth - font.size * scale * 0.25 - font.size * 0.9) / tight) + 1)
                 let isBroken = ranges.dropFirst().contains { range in
                     let around = (string.string as NSString).substring(with: NSRange(location: range.location - 1, length: 2))
                     return around.allSatisfy { $0.isLetter && !ScreenReader.isCJK($0) }
                 }
-                if ranges.count > count, ranges.count <= most, !isBroken, !isBoxed, count > 1 || block.lineStart == block.lines[0].minX || anchor == .centre {
+                if ranges.count > count, ranges.count <= most, !isBroken, !isBoxed, lastTag == nil, count > 1 || block.lineStart == block.lines[0].minX || anchor == .centre {
                     allowed = ranges.count
                     step = min(max(pitch, tight), (depth - font.size * 0.9 - font.size * scale * 0.25) / CGFloat(allowed - 1))
                 } else if count == 1 {
-                    ranges = breakLines(setter, total, 1)
+                    ranges = breakLines(setter, total, 1, room)
                 }
             }
-            let ok = ranges.count <= allowed && fits(setter, ranges)
+            let ok = ranges.count <= allowed && fits(setter, ranges, room)
             var lines = ranges.prefix(allowed).map { CTTypesetterCreateLine(setter, $0) }
             if isLast, !ok, let last = ranges.prefix(allowed).last {
                 let rest = CTTypesetterCreateLine(setter, CFRange(location: last.location, length: total - last.location))
@@ -336,9 +342,9 @@ final class TextPatch: @unchecked Sendable {
                 let dots = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
                 lines[lines.count - 1] = CTLineCreateTruncatedLine(rest, Double(room - (lines.count == 1 ? indent : 0)), .end, dots) ?? rest
             }
-            return Layout(lines: lines, pitch: step, scale: scale, fits: ok)
+            return Layout(lines: lines, pitch: step, scale: scale, padding: padding, fits: ok)
         }
-        func breakLines(_ setter: CTTypesetter, _ total: Int, _ most: Int) -> [CFRange] {
+        func breakLines(_ setter: CTTypesetter, _ total: Int, _ most: Int, _ room: CGFloat) -> [CFRange] {
             var ranges: [CFRange] = [], at = 0
             while at < total {
                 let space = room - (ranges.isEmpty ? indent : 0)
@@ -348,7 +354,7 @@ final class TextPatch: @unchecked Sendable {
             }
             return ranges
         }
-        func fits(_ setter: CTTypesetter, _ ranges: [CFRange]) -> Bool {
+        func fits(_ setter: CTTypesetter, _ ranges: [CFRange], _ room: CGFloat) -> Bool {
             ranges.enumerated().allSatisfy {
                 let line = CTTypesetterCreateLine(setter, $1)
                 return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)) <= room - ($0 == 0 ? indent : 0) + 0.5
@@ -361,8 +367,10 @@ final class TextPatch: @unchecked Sendable {
             return nil
         }.first
         let steps: [(CGFloat, CGFloat)] = [(1, 0), (1, -0.015), (0.96, -0.015), (0.92, -0.02), (0.88, -0.02), (0.84, -0.02), (0.8, -0.02), (0.76, -0.02), (0.7, -0.02)] + (isBoxed || highlight != nil || count == 1 && text.count < 8 ? [(0.62, -0.03), (0.55, -0.03), (0.48, -0.03)] : [])
-        var best = layout(1, 0, last: false)
-        for (i, step) in steps.enumerated() where !best.fits && i > 0 { best = layout(step.0, step.1, last: i == steps.count - 1) }
+        var best = layout(1, 0, 1, last: false)
+        // A tag first gives up some of its inner margin, then the size of its letters.
+        if highlight != nil { for padding in [0.85, 0.7] as [CGFloat] where !best.fits { best = layout(1, -0.01, padding, last: false) } }
+        for (i, step) in steps.enumerated() where !best.fits && i > 0 { best = layout(step.0, step.1, highlight != nil ? 0.7 : 1, last: i == steps.count - 1) }
 
         var pixels = erased
         let w = width, h = height
@@ -372,8 +380,9 @@ final class TextPatch: @unchecked Sendable {
                                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
             else { return nil }
             c.setShouldSmoothFonts(true)
+            let isTags = count == 1 && block.pieces.allSatisfy { if case .words(_, let style, _) = $0.content { style.highlight != nil } else { false } }
             // A smaller tag still starts where the original did.
-            let shift = (highlight?.left ?? 0) * (1 - best.scale)
+            let shift = (highlight?.left ?? 0) * (1 - best.scale * best.padding)
             for (i, line) in best.lines.enumerated() {
                 let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
                 let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
@@ -386,8 +395,12 @@ final class TextPatch: @unchecked Sendable {
                 }
                 // Smaller text is centred where the original line was, not left hanging at its foot.
                 let lift = best.lines.count == count ? font.size * (1 - best.scale) * 0.36 : 0
-                let base = CGFloat(h) - (baseline - lift + CGFloat(i) * best.pitch).rounded()
-                drawHighlights(line, c, start, base, best.scale)
+                var base = CGFloat(h) - (baseline - lift + CGFloat(i) * best.pitch).rounded()
+                if isTags, let box = highlight?.rect { // capitals in the middle of it
+                    let capitals = CTFontGetCapHeight(FontMatcher.font(for: font, text: "A", size: font.size * best.scale) as CTFont)
+                    base = (CGFloat(h) - (box.midY - originalY) - capitals / 2).rounded()
+                }
+                drawHighlights(line, c, start, base, best.scale, best.padding)
                 c.textPosition = CGPoint(x: start, y: base)
                 CTLineDraw(line, c)
                 drawPictures(line, c, start, base, best.scale)
@@ -396,13 +409,13 @@ final class TextPatch: @unchecked Sendable {
         }
     }
 
-    private func drawHighlights(_ line: CTLine, _ c: CGContext, _ start: CGFloat, _ base: CGFloat, _ scale: CGFloat) {
+    private func drawHighlights(_ line: CTLine, _ c: CGContext, _ start: CGFloat, _ base: CGFloat, _ scale: CGFloat, _ padding: CGFloat) {
         var open: (box: HighlightBox, from: CGFloat, to: CGFloat)?
         func close() {
             guard let (box, from, to) = open else { return }
             let h = box.value, height = h.rect.height * scale
             let baselineInBox = baseline + originalY - block.lines[0].minY + h.top  // from its top edge
-            let pad = box.isTag ? (h.left * scale, h.right * scale) : (min(h.left, 3 * scale + h.radius / 2), min(h.right, 3 * scale + h.radius / 2))
+            let pad = box.isTag ? (h.left * scale * padding, h.right * scale * padding) : (min(h.left, 3 * scale + h.radius / 2), min(h.right, 3 * scale + h.radius / 2))
             var r = CGRect(x: from - pad.0, y: (base + baselineInBox * scale - height).rounded(),
                            width: to - from + pad.0 + pad.1, height: height.rounded())
             if box.isTag, block.lines.count == 1 { // its height stays, however small the words get

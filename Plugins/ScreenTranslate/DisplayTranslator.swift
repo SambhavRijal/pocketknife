@@ -199,7 +199,8 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             }
         }
         guard bottom >= top else { return nil }
-        let pad = h / 18, band = h / 3
+        // The first part comes quickly; after that, reading all of the rest at once is quickest.
+        let pad = h / 18, band = seen.isEmpty ? h / 3 : h
         var y0 = max(0, top - pad), y1 = min(h, bottom + 1 + pad)
         // While the page scrolls up, new text comes in at the bottom: read that first, or it would
         // have to wait for text that is about to leave.
@@ -208,7 +209,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             if isFromBottom { y0 = max(0, bottom - h / 5 - pad) } else { y1 = min(h, top + band) }
         }
         // A paragraph that is partly new is read again from its first line.
-        for p in patches where p.visibleRows != nil && p.y < y1 && p.y + p.height > y0 {
+        for p in patches where p.visibleRows != nil && p.y < y1 && p.y + p.height > y0 && Self.holds(isNew, p.textRect, frame) {
             y0 = max(0, min(y0, p.y - 6))
             if p.y + p.height > y1, y1 < h { y1 = min(h, p.y + p.height + 6) }
         }

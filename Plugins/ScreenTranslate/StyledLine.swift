@@ -47,6 +47,8 @@ struct LineAnalyser {
     private var cells: [Cell] = []
     private var em: CGFloat = 0
     private let across: Int32
+    /// Where the letters end: above the line under a link, if there is one.
+    private var foot: CGFloat = 0
     private var isCJK = false
     /// Some of it is Chinese, Japanese or Korean, like a name in front of an "@handle".
     private var hasCJK = false
@@ -77,6 +79,15 @@ struct LineAnalyser {
             base = around
             isTag = false
         }
+        foot = self.rect.maxY
+        let under = Int(own.maxY - own.height * 0.3)..<Int(own.maxY)
+        if own.width > own.height * 2, let row = bytes.withUnsafeBufferPointer({ p in
+            under.first { y in
+                guard y > 0, y < frame.height, own.minX + own.height < own.maxX else { return false }
+                let at = (y * frame.width + Int(own.midX)) * 4, c = [p[at], p[at + 1], p[at + 2]]
+                return PixelColor((c[0], c[1], c[2])).distance(to: base) > 90 && lt_row_share(p.baseAddress, across, Int32(y), Int32(own.minX + own.height * 0.3), Int32(own.maxX - own.height * 0.3), c, 30) > 96
+            }
+        }) { foot = CGFloat(row - 1) }
         let text = candidate.string
         var index = text.startIndex
         while index < text.endIndex {
@@ -98,7 +109,7 @@ struct LineAnalyser {
 
     /// What a tag that is hardly wider than its text stands on.
     private static func colorAround(_ frame: CapturedFrame, _ r: CGRect, _ color: [UInt8]) -> PixelColor? {
-        let limit = Int(r.height * 0.85), y = Int(r.midY), across = Int32(frame.width * 4)
+        let limit = Int(r.height * 1.5), y = Int(r.midY), across = Int32(frame.width * 4)
         return frame.bgra.withUnsafeBufferPointer { p in
             func isIn(_ x: Int) -> Bool { x >= 0 && x < frame.width && lt_column_is(p.baseAddress, across, Int32(x), Int32(y - 1), Int32(y + 2), color, 24) != 0 }
             func pixel(_ x: Int, _ y: Int) -> PixelColor { let i = (y * frame.width + x) * 4; return PixelColor((p[i], p[i + 1], p[i + 2])) }
@@ -224,7 +235,7 @@ struct LineAnalyser {
     func lines() -> [StyledLine] {
         guard !cells.isEmpty else { return [] }
         var runs = self.runs()
-        guard !runs.isEmpty else { return [] }
+        guard !runs.isEmpty, isReadable else { return [] }
         measureGaps(&runs)
         var groups: [ArraySlice<Run>] = [], start = 0
         for i in runs.indices {
@@ -299,6 +310,10 @@ struct LineAnalyser {
         func isSuspicious(_ cell: Cell) -> Bool {
             cell.background.distance(to: base) <= 20
                 && ((usual.map { tint(cell, $0) >= 20 || cell.color.distance(to: $0) > 40 && cell.colors.ink * 100 > cell.colors.area * 45 } ?? true) || isCJK && !ScreenReader.isCJK(cell.character))
+        }
+        // An icon in front of a number, such as a page beside "1,234件".
+        if cells.count > 2, ScreenReader.isCJK(cells[0].character), cells[1].character.isNumber, blank(between: cells[0], cells[1]) > em * 0.3, likeness(cells[0]) < 0.9 {
+            cells[0].isPicture = true
         }
         // The usual icon for languages.
         if cells.count > 3, ["文A", "文a", "A文", "あA", "Aあ", "図A", "図a", "XA", "玄A"].contains(String(cells[0...1].map(\.character))) {
@@ -420,11 +435,40 @@ struct LineAnalyser {
         return most
     }
 
+    /// The space between two columns: it stays empty through the lines above or below, which have
+    /// text on both sides of it.
+    private func isGutter(_ a: Cell, _ b: Cell) -> Bool {
+        guard hasCJK, blank(between: a, b) > em * 0.4 else { return false }
+        var x0 = ((a.x0 + a.x1) / 2).rounded()
+        while x0 < b.x1, !isBlank(x0) { x0 += 1 }
+        var x1 = x0
+        while x1 < b.x1, isBlank(x1) { x1 += 1 }
+        // Inside the last letter there can be a gap too: take the one between them.
+        if x1 - x0 < em * 0.3 { x0 = a.x1; x1 = b.x0 }
+        guard x1 - x0 > em * 0.42, !"、。，．！？）」』】".contains(a.character) || x1 - x0 > em * 0.7 else { return false }
+        return frame.bgra.withUnsafeBufferPointer { p in
+            func isEmpty(_ from: CGFloat, _ to: CGFloat, _ y0: CGFloat, _ y1: CGFloat) -> Bool {
+                stride(from: from, to: to, by: 2).allSatisfy { lt_column_is(p.baseAddress, across, Int32($0), Int32(y0), Int32(y1), base.bytes, 24) != 0 }
+            }
+            return [rect.maxY + rect.height * 0.2, rect.minY - rect.height * 1.2].contains { y in
+                let y0 = y, y1 = y + rect.height
+                guard y0 >= 0, y1 < CGFloat(frame.height), x0 - em * 2.5 > 0, x1 + em * 2.5 < CGFloat(frame.width) else { return false }
+                // Its lines don't end at exactly the same place.
+                var most: CGFloat = 0, now: CGFloat = 0
+                for x in stride(from: x0, to: x1, by: 1) {
+                    now = lt_column_is(p.baseAddress, across, Int32(x), Int32(y0), Int32(y1), base.bytes, 24) != 0 ? now + 1 : 0
+                    most = max(most, now)
+                }
+                return most > em * 0.42 && !isEmpty(x0 - em * 2.5, x0, y0, y1) && !isEmpty(x1, x1 + em * 2.5, y0, y1)
+            }
+        }
+    }
+
     /// Icons and logos come out as characters too, but don't look like them.
     private func isText(_ runs: [Run]) -> Bool {
         guard !runs.isEmpty else { return false }
         // Menu and close buttons look exactly like these.
-        if runs.count == 1, runs[0].text.count == 1, "三二一ニミ口ロエ工回田ノメ〆义".contains(runs[0].text) { return false }
+        if runs.count == 1, runs[0].text.count == 1, "三二一ニミ口ロエ工回田ノメ〆义米来円山".contains(runs[0].text) { return false }
         var isKnown = false
         for run in runs {
             // A long vowel is only a line, which says nothing.
@@ -433,9 +477,40 @@ struct LineAnalyser {
             guard !own.isEmpty else { continue }
             isKnown = true
             // Tiny letters are too blurred to compare well.
-            if own.map({ likeness($0) }).reduce(0, +) / Double(own.count) > (own.count == 1 && run.text.count == 1 ? 0.57 : rect.height < 15 ? 0.36 : 0.5) { return true }
+            if own.map({ likeness($0) }).reduce(0, +) / Double(own.count) > (own.count == 1 && run.text.count == 1 ? (runs.count == 1 && cells.count == 1 ? 0.7 : 0.57) : rect.height < 15 ? 0.36 : 0.5) { return true }
         }
         return !isKnown
+    }
+
+    /// How even the background is, in percent. A page or button is 100, a photo or video far less.
+    private var evenness: Int {
+        let h = rect.height, x0 = Int32(rect.minX), x1 = Int32(rect.maxX), n = 9
+        let shares = frame.bgra.withUnsafeBufferPointer { p in
+            // Right above and below the letters, where nothing else is written: one colour, whichever.
+            [rect.minY - h * 0.06, rect.minY + 1, rect.maxY - 2, rect.maxY + h * 0.06].compactMap { y -> Int? in
+                guard y >= 0, Int(y) < frame.height else { return nil }
+                return (0..<n).map { k in
+                    let at = (Int(y) * frame.width + Int(x0) + (Int(x1 - x0) - 1) * k / (n - 1)) * 4
+                    return Int(lt_row_share(p.baseAddress, across, Int32(y), x0, x1, [p[at], p[at + 1], p[at + 2]], 20))
+                }.max()
+            }
+        }.sorted()
+        return shares.isEmpty ? 100 : shares[shares.count / 2]
+    }
+
+    /// Photos, videos and drawings are left alone, unless what is written in them is clear.
+    private var isReadable: Bool {
+        guard rect.height > 10 else { return true }
+        let even = evenness
+        if even >= 90 { return cells.count <= 8 || clarity > 0.3 }
+        return even >= 45 ? clarity > 0.66 : clarity > 0.78 && rect.height >= 30 && cells.count > 3
+    }
+
+    /// How well the letters show what was recognised, from the first few of them.
+    private var clarity: Double {
+        let own = cells.filter { !$0.isPicture && $0.character.isLetter && ScreenReader.isCJK($0.character) && !"ー一".contains($0.character) }
+        let some = own.count <= 8 ? own : stride(from: 0, to: own.count, by: max(1, own.count / 8)).map { own[$0] }
+        return some.isEmpty ? 1 : some.map { likeness($0) }.reduce(0, +) / Double(some.count)
     }
 
     private func inkWidth(_ cell: Cell) -> CGFloat {
@@ -486,7 +561,7 @@ struct LineAnalyser {
 
     private func isBlank(_ x: CGFloat) -> Bool {
         guard x >= 0, x < CGFloat(frame.width) else { return true }
-        return frame.bgra.withUnsafeBufferPointer { lt_column_is($0.baseAddress, across, Int32(x), Int32(rect.minY), Int32(rect.maxY), base.bytes, 24) != 0 }
+        return frame.bgra.withUnsafeBufferPointer { lt_column_is($0.baseAddress, across, Int32(x), Int32(rect.minY), Int32(foot), base.bytes, 24) != 0 }
     }
 
     private func runs() -> [Run] {
@@ -527,10 +602,15 @@ struct LineAnalyser {
                 cell.x0 = x
             }
             let isHash = cell.character == "#" || cell.character == "＃"
-            let isApart = previous.map { isCJK && !isProse && !"、。，．！？）」』】…・:：".contains($0.character) && blank(between: $0, cell) > em * 0.95 } ?? false
+            let isApart = previous.map { isCJK && !isProse && !"、。，．！？）」』】…・:：".contains($0.character) && blank(between: $0, cell) > em * 0.95 || isGutter($0, cell) } ?? false
             let before = previous
             previous = cell
-            if let last = runs.last, let style = last.style, !(isHash && last.text.count > 1), !isApart {
+            // Two tags of one colour, with a little of the page between them.
+            let isNextTag = before.map { b in
+                cell.background.distance(to: base) > 20 && b.background.distance(to: base) > 20
+                    && stride(from: ((b.x0 + b.x1) / 2).rounded(), to: (cell.x0 + cell.x1) / 2, by: 1).contains { isBlank($0) }
+            } ?? false
+            if let last = runs.last, let style = last.style, !(isHash && last.text.count > 1), !isApart, !isNextTag {
                 let sameBack = style.background.distance(to: cell.background) <= 20
                 let sameInk = cell.isFaint || last.text.count == 1 && !last.text.contains(where: \.isLetter)
                     || style.color.distance(to: cell.color) < 110
@@ -545,7 +625,7 @@ struct LineAnalyser {
                 }
             }
             let style = TextStyle(color: cell.color, background: cell.background, sample: ("", .zero))
-            runs.append(Run(text: String(cell.character), x0: cell.x0, x1: cell.x1, style: style, startsAnew: isHash || isApart, isApart: isApart))
+            runs.append(Run(text: String(cell.character), x0: cell.x0, x1: cell.x1, style: style, startsAnew: isHash || isApart || isNextTag, isApart: isApart))
         }
         runs += pictures[next...]
         for i in runs.indices {
