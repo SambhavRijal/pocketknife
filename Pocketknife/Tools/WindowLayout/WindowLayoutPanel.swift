@@ -48,6 +48,7 @@ struct WindowLayoutPanel: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .toggleStyle(.switch)
                     .controlSize(.mini)
@@ -176,8 +177,8 @@ private struct WLLayoutTile: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(shortcut.map { "\(layout.title)  \($0)" } ?? layout.title)
         .accessibilityLabel(layout.title)
     }

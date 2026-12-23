@@ -139,7 +139,7 @@ private struct RecordingPillView: View {
                 .background(Color.red, in: Capsule())
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .help("Stop recording")
         }
         .padding(.leading, 13)

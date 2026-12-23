@@ -508,7 +508,7 @@ struct ScrollReverserPanel: View {
                     PKDivider()
                     PKCardSection {
                         ScrollDeviceRow(device: device, isExpanded: expanded == device.id) {
-                            withAnimation(.snappy(duration: 0.2)) {
+                            withAnimation(PKMotion.shift) {
                                 expanded = expanded == device.id ? nil : device.id
                             }
                         }
@@ -621,7 +621,7 @@ private struct ScrollDeviceRow: View {
                         .background(Circle().fill(Color.primary.opacity(isExpanded ? 0.1 : 0.06)))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .help(isExpanded ? "Hide details" : "Details")
             }
 
@@ -663,7 +663,7 @@ private struct ScrollDeviceRow: View {
 
             if isExpanded {
                 details(stats)
-                    .transition(.opacity)
+                    .transition(PKMotion.unfoldTransition)
             }
         }
     }

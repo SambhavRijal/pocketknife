@@ -199,7 +199,7 @@ private struct ThemeChoice: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .accessibilityLabel(theme.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -214,7 +214,7 @@ private struct ThemeChoice: View {
         case .system:
             HStack(spacing: 0) {
                 MiniWindow(dark: false)
-                    .frame(width: 42)
+                    .frame(width: 42, alignment: .leading)
                     .clipped()
                 MiniWindow(dark: true)
                     .frame(width: 42, alignment: .trailing)

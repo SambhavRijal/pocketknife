@@ -268,6 +268,7 @@ final class ClipboardWindowController: NSObject, NSWindowDelegate {
 struct ClipboardWindowView: View {
     @Bindable var model: ClipboardWindowModel
     @FocusState private var searchFocused: Bool
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -307,7 +308,7 @@ struct ClipboardWindowView: View {
     private var hairline: some View {
         Rectangle()
             .fill(PanelChrome.border(scheme))
-            .frame(height: 0.7)
+            .frame(height: max(0.7, 1 / displayScale))
     }
 
     private func searchBar(count: Int) -> some View {
@@ -427,7 +428,7 @@ private struct ClipboardWindowRow: View {
         .padding(.vertical, 6)
         .background(shape.fill(isSelected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(hovering ? 0.06 : 0)))
         .contentShape(shape)
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .onTapGesture {
             ClipboardWindowController.shared.paste(item, plainText: false)
         }

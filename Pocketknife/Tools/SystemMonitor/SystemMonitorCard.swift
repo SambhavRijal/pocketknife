@@ -294,7 +294,7 @@ private struct StorageStatsCard: View {
                         .panelCard(cornerRadius: 7)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
             }
         }
     }

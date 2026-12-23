@@ -11,7 +11,7 @@ enum MenuBarPopover {
 
     /// Closes the panel, e.g. before a tool takes over the screen.
     static func dismiss() {
-        MenuBarController.shared.close()
+        MenuBarController.shared.close(fades: false)
     }
 }
 
@@ -28,8 +28,10 @@ final class MenuBarController: NSObject {
     private var statusItem: NSStatusItem?
     private var panel: MenuBarPanel?
     private var hostingView: NSHostingView<AnyView>?
+    private let presence = MenuPresence()
     /// The SwiftUI content's own size, as last measured.
     private var contentSize: CGSize?
+    private var anchor: (icon: NSRect, visible: NSRect)?
     private var globalClickMonitor: Any?
     private var keyMonitor: Any?
     private var resignObserver: NSObjectProtocol?
@@ -43,7 +45,8 @@ final class MenuBarController: NSObject {
 
     private override init() {}
 
-    var isShown: Bool { panel?.isVisible == true }
+    /// On screen and in use; false as soon as it starts to fade out.
+    private(set) var isShown = false
 
     private static let autosaveName = "PocketknifeMain"
 
@@ -121,10 +124,13 @@ final class MenuBarController: NSObject {
         }
     }
 
+    /// Height of the whole menu, as last measured.
+    var contentHeight: CGFloat? { contentSize?.height }
+
     // MARK: - Showing and closing
 
     @objc private func statusItemClicked(_ sender: Any?) {
-        if isShown {
+        if isOpen {
             close()
         } else if Date().timeIntervalSince(lastAutoClose) < 0.4 {
             // This same click already closed the panel (outside-click monitor or focus loss);
@@ -135,22 +141,59 @@ final class MenuBarController: NSObject {
     }
 
     func toggle() {
-        isShown ? close() : show()
+        isOpen ? close() : show()
     }
+
+    /// Hiding Pocketknife takes the panel off screen without going through close().
+    private var isOpen: Bool { isShown && panel?.isVisible == true }
 
     func show() {
         let panel = panel ?? makePanel()
         NSApp.activate()
-        resize(animated: false)
+        anchor = iconAnchor()
+        resize()
+        isShown = true
+        panel.ignoresMouseEvents = false
+        if !panel.isVisible {
+            panel.alphaValue = 0
+            presence.isIn = false
+        }
         panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            panel.animator().alphaValue = 1
+        }
+        DispatchQueue.main.async { [presence] in
+            withAnimation(PKMotion.open) { presence.isIn = true } completion: { panel.invalidateShadow() }
+        }
         statusItem?.button?.highlight(true)
         startMonitoring()
     }
 
-    func close() {
-        guard let panel, panel.isVisible else { return }
+    /// Tools close it without the fade, so a screenshot or recording never catches it.
+    func close(fades: Bool = true) {
+        guard let panel else { return }
+        if !isShown {
+            // Already fading out; a tool needs it gone now.
+            if !fades { panel.orderOut(nil) }
+            return
+        }
+        isShown = false
         lastFrame = panel.frame
-        panel.orderOut(nil)
+        if fades, panel.isVisible {
+            panel.ignoresMouseEvents = true
+            withAnimation(PKMotion.close) { presence.isIn = false }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                panel.animator().alphaValue = 0
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    if self?.isShown == false { panel.orderOut(nil) }
+                }
+            }
+        } else {
+            panel.orderOut(nil)
+        }
         statusItem?.button?.highlight(false)
         stopMonitoring()
     }
@@ -172,7 +215,7 @@ final class MenuBarController: NSObject {
         panel.isMovable = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        panel.animationBehavior = .utilityWindow
+        panel.animationBehavior = .none // it has its own, see show() and close()
 
         let radius = Self.cornerRadius
         let root = AnyView(
@@ -182,6 +225,7 @@ final class MenuBarController: NSObject {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
                 }
+                .modifier(MenuPresenceEffect(presence: presence))
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self) { proxy in
                     CGSize(width: proxy.size.width.rounded(.up), height: proxy.size.height.rounded(.up))
@@ -189,9 +233,11 @@ final class MenuBarController: NSObject {
                     // Not from inside SwiftUI's layout pass.
                     DispatchQueue.main.async {
                         self?.contentSize = size
-                        self?.resize(animated: false)
+                        self?.resize()
                     }
                 }
+                // The window catches up a frame later; keep the top still meanwhile.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         )
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
@@ -211,25 +257,31 @@ final class MenuBarController: NSObject {
     }
 
     /// Sizes the panel to its content, top edge just under the menu bar icon.
-    private func resize(animated: Bool) {
+    private func resize() {
         guard let panel, let host = hostingView else { return }
         let size = contentSize ?? host.fittingSize
         guard size.width > 0, size.height > 0 else { return }
 
         let frame = frameBelowIcon(for: size)
         guard frame != panel.frame else { return }
-        panel.setFrame(frame, display: true, animate: animated)
+        panel.setFrame(frame, display: true)
         panel.invalidateShadow()
     }
 
+    /// The icon's place and its screen's usable area. Read once each time the menu opens: the
+    /// icon can move to another display's menu bar meanwhile, and the open menu must stay put.
+    private func iconAnchor() -> (icon: NSRect, visible: NSRect)? {
+        guard let button = statusItem?.button, let window = button.window else { return nil }
+        let icon = window.convertToScreen(button.convert(button.bounds, to: nil))
+        return (icon, (window.screen ?? NSScreen.main)?.visibleFrame ?? icon)
+    }
+
     private func frameBelowIcon(for size: NSSize) -> NSRect {
-        guard let button = statusItem?.button, let buttonWindow = button.window else {
+        guard let (iconRect, visible) = anchor ?? iconAnchor() else {
             let screen = NSScreen.main?.visibleFrame ?? .zero
             return NSRect(x: screen.maxX - size.width - 8, y: screen.maxY - size.height - Self.gapBelowMenuBar,
                           width: size.width, height: size.height)
         }
-        let iconRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let visible = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? iconRect
         var x = iconRect.minX
         x = min(x, visible.maxX - size.width - 8)
         x = max(x, visible.minX + 8)
@@ -281,6 +333,21 @@ final class MenuBarController: NSObject {
         globalClickMonitor = nil
         keyMonitor = nil
         resignObserver = nil
+    }
+}
+
+/// Whether the menu is in or out, for the little settle as it opens.
+@Observable
+@MainActor
+private final class MenuPresence {
+    var isIn = false
+}
+
+private struct MenuPresenceEffect: ViewModifier {
+    let presence: MenuPresence
+
+    func body(content: Content) -> some View {
+        content.scaleEffect(presence.isIn || PKMotion.reduceMotion ? 1 : 0.97, anchor: .top)
     }
 }
 

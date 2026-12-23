@@ -33,7 +33,7 @@ struct RecentColorsView: View {
                                 Circle().strokeBorder(isCurrent ? Appearance.shared.accentColor : Color.primary.opacity(0.2), lineWidth: isCurrent ? 2 : 1)
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                     .help(color.hex)
                     .accessibilityLabel("Color \(color.hex)")
                 }
@@ -63,7 +63,7 @@ struct RecentColorsView: View {
                             .background(Color.primary.opacity(0.07), in: Capsule())
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PKPressStyle())
                         .help("Copy \(format.string(for: current))")
                     }
                 }

@@ -76,7 +76,7 @@ private struct RunningAppMenu: View {
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .menuIndicator(.hidden)
     }
 }

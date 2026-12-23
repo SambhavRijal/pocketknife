@@ -120,7 +120,7 @@ private struct BrightnessRow: View {
                         }
                     }
                     .menuStyle(.button)
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .help("Choose how this monitor is dimmed")
@@ -154,7 +154,7 @@ private struct BrightnessRow: View {
         case .checking: return "Checking for DDC/CI…"
         case .appleNative: return display.isBuiltIn ? "Built-in backlight" : "Apple display backlight"
         case .ddc:
-            return BrightnessController.shared.usesHardwareOnly(display) ? "Backlight (DDC/CI)" : "Backlight + software dimming"
+            return BrightnessController.shared.usesHardwareOnly(display) ? "Backlight (DDC/CI)" : "Backlight + software"
         case .software: return "Software dimming"
         }
     }

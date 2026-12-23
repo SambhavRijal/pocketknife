@@ -124,7 +124,7 @@ struct BrewLogView: View {
                 iconButton("xmark", help: "Clear log") { brew.clearLog() }
             }
             iconButton(brew.isLogExpanded ? "chevron.up" : "chevron.down", help: brew.isLogExpanded ? "Hide output" : "Show output") {
-                withAnimation(.easeOut(duration: 0.15)) { brew.isLogExpanded.toggle() }
+                withAnimation(PKMotion.shift) { brew.isLogExpanded.toggle() }
             }
         }
     }
@@ -136,7 +136,7 @@ struct BrewLogView: View {
                 .frame(width: 18, height: 18)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .foregroundStyle(.secondary)
         .help(help)
         .accessibilityLabel(help)

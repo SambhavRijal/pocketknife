@@ -71,8 +71,8 @@ struct ClipboardIconButton: View {
                 .background(Circle().fill(Color.primary.opacity(hovering ? 0.12 : 0.06)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(help)
         .accessibilityLabel(help)
     }

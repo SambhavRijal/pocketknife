@@ -104,11 +104,11 @@ private struct QuickToggleTile: View {
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
             .pkSurface(cornerRadius: 16, highlighted: hovering)
-            .animation(.easeOut(duration: 0.15), value: isOn)
+            .animation(PKMotion.swap, value: isOn)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .disabled(isBusy)
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(toggle.help)
         .accessibilityLabel(toggle.title)
         .accessibilityValue(toggle.isAction ? "" : (isOn ? "On" : "Off"))
@@ -175,7 +175,7 @@ private struct StickyNotesCard: View {
                             .frame(width: 16, height: 16)
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                     .help("New \(color.title.lowercased()) note")
                 }
             }
@@ -233,7 +233,7 @@ private struct StickyNoteRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .help("Show this note")
 
             Button {
@@ -243,7 +243,7 @@ private struct StickyNoteRow: View {
                     .frame(width: 20, height: 18)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .foregroundStyle(note.isVisible ? Color.accentColor : Color.secondary)
             .help(note.isVisible ? "Hide" : "Show")
 
@@ -254,7 +254,7 @@ private struct StickyNoteRow: View {
                     .frame(width: 20, height: 18)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .foregroundStyle(hovering ? Color.red : Color.secondary)
             .help("Delete")
         }
@@ -265,6 +265,6 @@ private struct StickyNoteRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Color.primary.opacity(hovering ? 0.07 : 0))
         )
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
     }
 }

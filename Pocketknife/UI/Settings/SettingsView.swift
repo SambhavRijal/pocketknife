@@ -40,6 +40,8 @@ private struct SettingsSidebar: View {
     private let permissions = Permissions.shared
     private let updater = SelfUpdater.shared
     private let store = ToolStore.shared
+    @Namespace private var indicator
+    @State private var hasPlacedSidebar = false
 
     var body: some View {
         let missing = Permission.allCases.filter { permissions.status($0) != .granted }.count
@@ -66,38 +68,48 @@ private struct SettingsSidebar: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
 
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(SettingsSection.allCases) { section in
-                        let panes = section.panes.filter { $0.matches(query) }
-                        if !panes.isEmpty {
-                            VStack(alignment: .leading, spacing: 2) {
-                                if let title = section.title {
-                                    Text(title.uppercased())
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .tracking(0.7)
-                                        .foregroundStyle(.tertiary)
-                                        .padding(.leading, 10)
-                                        .padding(.bottom, 3)
-                                }
-                                ForEach(panes) { pane in
-                                    SidebarRow(pane: pane, isSelected: selection == pane,
-                                               badge: pane == .permissions ? missing : (pane == .store ? store.updateCount : 0)) { choose(pane) }
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach(SettingsSection.allCases) { section in
+                            let panes = section.panes.filter { $0.matches(query) }
+                            if !panes.isEmpty {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if let title = section.title {
+                                        Text(title.uppercased())
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .tracking(0.7)
+                                            .foregroundStyle(.tertiary)
+                                            .padding(.leading, 10)
+                                            .padding(.bottom, 3)
+                                    }
+                                    ForEach(panes) { pane in
+                                        SidebarRow(pane: pane, isSelected: selection == pane, namespace: indicator,
+                                                   badge: pane == .permissions ? missing : (pane == .store ? store.updateCount : 0)) { choose(pane) }
+                                    }
                                 }
                             }
                         }
+                        if !SettingsPane.allCases.contains(where: { $0.matches(query) }) {
+                            Text("No settings match “\(query)”.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                        }
                     }
-                    if !SettingsPane.allCases.contains(where: { $0.matches(query) }) {
-                        Text("No settings match “\(query)”.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                    }
+                    .padding(.horizontal, 10)
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                .safeAreaPadding(.bottom, 10)
+                .scrollIndicators(.never)
+                .task(id: selection) {
+                    // Opened from elsewhere, the page's row may be out of sight. A moment later,
+                    // so the list is laid out and only the last of several quick changes counts.
+                    try? await Task.sleep(for: .milliseconds(30))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(hasPlacedSidebar ? PKMotion.shift : nil) { proxy.scrollTo(selection.id) }
+                    hasPlacedSidebar = true
+                }
             }
-            .scrollIndicators(.never)
 
             Rectangle()
                 .fill(Color.primary.opacity(0.07))
@@ -105,6 +117,7 @@ private struct SettingsSidebar: View {
             SidebarRow(
                 pane: .about,
                 isSelected: selection == .about,
+                namespace: indicator,
                 badge: hasUpdate ? 1 : 0,
                 trailing: hasUpdate ? nil : Bundle.main.shortVersion
             ) {
@@ -116,7 +129,7 @@ private struct SettingsSidebar: View {
     }
 
     private func choose(_ pane: SettingsPane) {
-        withAnimation(.easeOut(duration: 0.16)) { selection = pane }
+        withAnimation(PKMotion.shift) { selection = pane }
     }
 }
 
@@ -141,7 +154,7 @@ private struct SidebarSearchField: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
             }
         }
         .padding(.horizontal, 9)
@@ -160,6 +173,7 @@ private struct SidebarSearchField: View {
 private struct SidebarRow: View {
     let pane: SettingsPane
     let isSelected: Bool
+    let namespace: Namespace.ID
     var badge: Int = 0
     var trailing: String?
     let action: () -> Void
@@ -190,15 +204,21 @@ private struct SidebarRow: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(hovering ? 0.06 : 0))
-            )
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                if isSelected {
+                    // One highlight that slides from page to page.
+                    shape.fill(Color.accentColor.opacity(0.16))
+                        .matchedGeometryEffect(id: "selection", in: namespace)
+                } else {
+                    shape.fill(Color.primary.opacity(hovering ? 0.06 : 0))
+                }
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.85))
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -239,7 +259,7 @@ private struct SettingsPage: View {
                 .allowsHitTesting(false)
         }
         .id(pane)
-        .transition(.opacity)
+        .transition(PKMotion.pageTransition)
     }
 }
 
@@ -259,7 +279,7 @@ private struct PageHeader: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 30)
+        .padding(.horizontal, 20) // in line with grouped Forms
         .padding(.top, 40)
         .padding(.bottom, 16)
     }
@@ -380,10 +400,12 @@ private struct SettingsRow<Accessory: View>: View {
 }
 
 private struct RowDivider: View {
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.07))
-            .frame(height: 0.7)
+            .frame(height: max(0.7, 1 / displayScale)) // a thinner line vanishes on a non-Retina display
             .padding(.leading, 54)
     }
 }
@@ -398,7 +420,7 @@ private struct PageScroll<Content: View>: View {
                 content
             }
             .frame(maxWidth: 680, alignment: .leading)
-            .padding(.horizontal, 30)
+            .padding(.horizontal, 20) // in line with grouped Forms
             .padding(.top, 4)
             .padding(.bottom, 30)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -449,7 +471,7 @@ private struct OverviewSettingsView: View {
     }
 
     private func go(_ pane: SettingsPane) {
-        withAnimation(.easeOut(duration: 0.16)) { selection = pane }
+        withAnimation(PKMotion.shift) { selection = pane }
     }
 }
 
@@ -484,6 +506,8 @@ private struct StatTile: View {
                         Text(value)
                             .font(.system(size: 26, weight: .bold, design: .rounded))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .animation(PKMotion.swap, value: value)
                         if let unit {
                             Text(unit)
                                 .font(.system(size: 12, weight: .medium))
@@ -501,9 +525,9 @@ private struct StatTile: View {
             .overlay(shape.strokeBorder(hovering ? color.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 0.8))
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
+        .animation(PKMotion.hover, value: hovering)
     }
 }
 
@@ -535,8 +559,8 @@ private struct PaneShortcut: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
     }
 }
 
@@ -592,7 +616,7 @@ private struct GeneralSettingsView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 250)
+                    .fixedSize()
                 }
             }
 
@@ -631,12 +655,12 @@ private struct ToolsSettingsView: View {
 
         PageScroll {
             HStack(spacing: 12) {
-                Picker("Show", selection: $filter) {
+                Picker("Show", selection: $filter.animation(PKMotion.shift)) {
                     ForEach(ToolFilter.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 180)
+                .fixedSize()
                 Spacer()
                 Text("\(enabled) of \(ToolID.allCases.count) on")
                     .font(.system(size: 11.5, weight: .medium))
@@ -750,7 +774,7 @@ private struct ToolCard: View {
         .frame(maxWidth: .infinity, minHeight: 156, alignment: .topLeading)
         .background(shape.fill(Color.primary.opacity(scheme == .dark ? 0.05 : 0.035)))
         .overlay(shape.strokeBorder(enabled ? tool.tint.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 0.8))
-        .animation(.easeOut(duration: 0.15), value: enabled)
+        .animation(PKMotion.swap, value: enabled)
     }
 }
 
@@ -761,12 +785,10 @@ struct ScrollingSettingsView: View {
     var body: some View {
         PageScroll {
             ScrollReverserPanel()
-                .frame(maxWidth: 440, alignment: .leading)
             Text("Each mouse and trackpad shows up the first time it scrolls while Scroll Reverser is on. Open a device's details to rename it, set its sideways direction, or forget it. A Magic Mouse scrolls smoothly, like a trackpad.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 440, alignment: .leading)
         }
     }
 }
@@ -797,7 +819,7 @@ private struct PermissionsSettingsView: View {
                             .monospacedDigit()
                     }
                     .frame(width: 58, height: 58)
-                    .animation(.easeOut(duration: 0.3), value: granted)
+                    .animation(PKMotion.shift, value: granted)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(granted == total ? "Everything's granted" : "\(total - granted) still to grant")

@@ -76,7 +76,7 @@ struct NepaliCalendarView: View {
                 .panelCard(cornerRadius: 7)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .help(help)
     }
 
@@ -142,7 +142,7 @@ struct NepaliCalendarView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .accessibilityLabel(fullText(day: day))
     }
 
@@ -192,7 +192,7 @@ struct NepaliCalendarView: View {
                         .panelCard(cornerRadius: 7)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .help("Copy date")
             } else {
                 Text("Pick a day").font(.system(size: 11.5)).foregroundStyle(.secondary)

@@ -23,9 +23,10 @@ struct CleanURLPanel: View {
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .toggleStyle(.switch)
-                    .controlSize(.small)
+                    .controlSize(.mini)
 
                     if service.isAutomatic {
                         Toggle("Show a notice when a link is cleaned", isOn: Binding(

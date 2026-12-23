@@ -36,7 +36,7 @@ private struct AudioDeviceCard: View {
         PKCard {
             PKCardSection(scope == .output ? "Output" : "Input") {
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) { showsDevices.toggle() }
+                    withAnimation(PKMotion.shift) { showsDevices.toggle() }
                 } label: {
                     HStack(spacing: 9) {
                         AudioDeviceIcon(device: current, scope: scope)
@@ -68,8 +68,8 @@ private struct AudioDeviceCard: View {
                     )
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .onHover { hovering = $0 }
+                .buttonStyle(PKPressStyle())
+                .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
                 .help(scope == .output ? "Choose output device" : "Choose input device")
 
                 DeviceVolumeRow(scope: scope, state: manager.volume(for: scope), device: current)
@@ -91,7 +91,7 @@ private struct AudioDeviceCard: View {
                         }
                     }
                 }
-                .transition(.opacity)
+                .transition(PKMotion.unfoldTransition)
             }
         }
     }
@@ -118,7 +118,7 @@ private struct DeviceVolumeRow: View {
                         .background((state.isMuted ? Color.red : tint).opacity(0.15), in: Circle())
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .disabled(!state.canMute)
                 .help(state.isMuted ? "Unmute" : "Mute")
 
@@ -195,8 +195,8 @@ private struct AudioDeviceRow: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -281,7 +281,7 @@ struct AppMixerCard: View {
                 HStack(spacing: 6) {
                     if mixer.hasAdjustments {
                         Button("Reset All") { mixer.resetAll() }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PKPressStyle())
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
                             .help("Put every app back to 100 %")
@@ -403,7 +403,7 @@ private struct AppVolumeRow: View {
                         .background((setting.isMuted ? Color.red : Color.primary).opacity(0.10), in: Circle())
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .disabled(!supported)
                 .help(setting.isMuted ? "Unmute \(app.name)" : "Mute \(app.name)")
             }

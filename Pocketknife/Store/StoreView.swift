@@ -25,16 +25,16 @@ struct StoreView: View {
             VStack(alignment: .leading, spacing: 20) {
                 if let id = selectedID, let tool = store.listing(id: id) {
                     ToolDetailView(tool: tool, store: store) {
-                        withAnimation(.easeOut(duration: 0.18)) { selectedID = nil }
+                        withAnimation(PKMotion.shift) { selectedID = nil }
                     }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(PKMotion.pageTransition)
                 } else {
                     storefront
-                        .transition(.opacity)
+                        .transition(PKMotion.pageTransition)
                 }
             }
             .frame(maxWidth: 700, alignment: .leading)
-            .padding(.horizontal, 30)
+            .padding(.horizontal, 20)
             .padding(.top, 4)
             .padding(.bottom, 30)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -46,7 +46,7 @@ struct StoreView: View {
     }
 
     private func open(_ tool: StoreTool) {
-        withAnimation(.easeOut(duration: 0.18)) { selectedID = tool.id }
+        withAnimation(PKMotion.shift) { selectedID = tool.id }
     }
 
     // MARK: Storefront
@@ -103,7 +103,7 @@ struct StoreView: View {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                 }
             }
             .padding(.horizontal, 9)
@@ -111,7 +111,7 @@ struct StoreView: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
             .frame(maxWidth: 220)
 
-            Picker("Show", selection: $filter) {
+            Picker("Show", selection: $filter.animation(PKMotion.shift)) {
                 ForEach(Filter.allCases) { item in
                     if item == .updates && store.updateCount > 0 {
                         Text("Updates (\(store.updateCount))").tag(item)
@@ -122,7 +122,7 @@ struct StoreView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 250)
+            .fixedSize()
 
             Spacer(minLength: 0)
 
@@ -166,7 +166,7 @@ struct StoreView: View {
                 .background(Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(0.07)))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
     }
 
     /// Something worth showing off: the first tool not installed yet, else the first tool.
@@ -440,8 +440,8 @@ private struct StoreCard: View {
         .overlay(shape.strokeBorder(hovering ? tool.tint.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 0.8))
         .contentShape(shape)
         .onTapGesture(perform: open)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
+        .animation(PKMotion.hover, value: hovering)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Show details", open)
@@ -573,7 +573,7 @@ private struct ToolDetailView: View {
                 Label("Tool Store", systemImage: "chevron.left")
                     .font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .foregroundStyle(Color.accentColor)
             .keyboardShortcut(.cancelAction)
 

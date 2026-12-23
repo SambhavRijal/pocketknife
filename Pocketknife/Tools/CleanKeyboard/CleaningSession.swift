@@ -144,7 +144,7 @@ struct CleanKeyboardOverlay: View {
                         .background(Color.white, in: Capsule())
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
 
                 Text("Click Unlock with your trackpad or mouse. Keys unlock automatically when the timer ends.")
                     .font(.system(size: 12))

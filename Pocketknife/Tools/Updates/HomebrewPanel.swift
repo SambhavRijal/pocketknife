@@ -93,7 +93,7 @@ struct HomebrewPanel: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .help("Clear search")
             }
         }
@@ -196,7 +196,7 @@ struct HomebrewPanel: View {
         let isExpanded = expandedID == package.id
         return VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) {
+                withAnimation(PKMotion.shift) {
                     expandedID = isExpanded ? nil : package.id
                     confirmingUninstallID = nil
                 }
@@ -226,11 +226,12 @@ struct HomebrewPanel: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
 
             if isExpanded {
                 installedDetails(package)
                     .padding(.leading, 35)
+                    .transition(PKMotion.unfoldTransition)
             }
         }
         .padding(.horizontal, 10)
@@ -307,7 +308,7 @@ struct HomebrewPanel: View {
                         .buttonStyle(ChipButtonStyle(isSelected: true))
                     }
                     Button("Uninstall…") {
-                        withAnimation(.easeOut(duration: 0.15)) { confirmingUninstallID = package.id }
+                        withAnimation(PKMotion.shift) { confirmingUninstallID = package.id }
                     }
                     .buttonStyle(ChipButtonStyle(isSelected: false, isDestructive: true))
                     homepageButton(package.homepage)
@@ -379,7 +380,7 @@ struct HomebrewPanel: View {
         let isExpanded = expandedID == result.id
         return VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) {
+                withAnimation(PKMotion.shift) {
                     expandedID = isExpanded ? nil : result.id
                     confirmingUninstallID = nil
                 }
@@ -404,11 +405,12 @@ struct HomebrewPanel: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
 
             if isExpanded {
                 remoteDetails(result)
                     .padding(.leading, 35)
+                    .transition(PKMotion.unfoldTransition)
             }
         }
         .padding(.horizontal, 10)

@@ -71,7 +71,7 @@ private struct UninstallAppListView: View {
                     } label: {
                         Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                     .foregroundStyle(.secondary)
                 }
                 .padding(8)
@@ -126,7 +126,7 @@ private struct UninstallAppListView: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PKPressStyle())
                     }
                 }
                 .padding(.horizontal, 8)
@@ -229,8 +229,8 @@ private struct UninstallAppRow: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(app.url.path)
         .contextMenu {
             Button("Reveal in Finder") { model.revealInFinder(app.url) }
@@ -257,7 +257,7 @@ private struct UninstallDetailView: View {
                 Label("All Apps", systemImage: "chevron.left")
                     .font(.system(size: 11, weight: .medium))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .foregroundStyle(Appearance.shared.accentColor)
             .disabled(model.isWorking)
 

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import PocketknifeKit
 
@@ -17,14 +18,19 @@ struct MenuContentView: View {
     /// while it was collapsed). Never persisted; cleared when the popover closes.
     @State private var statsPeek = false
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// Height of the tab's content, measured live so the popover hugs it.
+    /// Height given to the tab's content. Springs to the content's own height, so the menu grows
+    /// and shrinks smoothly from tab to tab.
     @State private var contentHeight: CGFloat = 200
+    /// The content's own height, as last measured.
+    @State private var measuredHeight: CGFloat?
+    @State private var stepper = SpringStepper()
+    @State private var railSlack = RailSlack()
 
     private static let railWidth: CGFloat = 46
     private static let contentWidth: CGFloat = 300
     private static let padding: CGFloat = 12
+    /// The header, the gap under it and the padding.
+    private static let heightAroundTab: CGFloat = 36 + 10 + padding * 2
     private static var panelWidth: CGFloat { railWidth + contentWidth + padding * 2 }
     private var innerWidth: CGFloat { Self.contentWidth }
 
@@ -56,6 +62,12 @@ struct MenuContentView: View {
         return showsStats ? tabs : tabs.filter { $0.stat == nil }
     }
 
+    /// Not the wide kind macOS uses with a mouse connected: it takes its own space, which pushed
+    /// the cards sideways and cut them off. The wheel still scrolls.
+    private var showsScrollBar: Bool {
+        (measuredHeight ?? 0) > maxContentHeight && NSScroller.preferredScrollerStyle == .overlay
+    }
+
     private var selection: Binding<MenuTab> {
         Binding(
             get: {
@@ -73,9 +85,7 @@ struct MenuContentView: View {
         )
     }
 
-    private var statsAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.34)
-    }
+    private var statsAnimation: Animation { PKMotion.shift }
 
     var body: some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: appearance.layout.columns)
@@ -87,7 +97,8 @@ struct MenuContentView: View {
                 selection: selection,
                 hasStatTabs: tabs.contains { $0.stat != nil },
                 isStatsExpanded: showsStats,
-                onToggleStats: toggleStats
+                onToggleStats: toggleStats,
+                onSlackChange: { railSlack.value = $0 }
             )
             .frame(width: Self.railWidth)
 
@@ -100,23 +111,29 @@ struct MenuContentView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 80)
                 } else {
-                    ScrollView(.vertical) {
-                        tabContent(selection.wrappedValue, columns: columns)
-                            .frame(width: innerWidth)
-                            // Rounded + thresholded so sub-point jitter can't ping-pong the frame, and
-                            // applied on the next run-loop turn so the MenuBarExtra window isn't resized
-                            // from inside its own layout pass ("already being laid out" loop).
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { height in
-                                guard abs(height - contentHeight) >= 1 else { return }
-                                DispatchQueue.main.async {
-                                    if abs(height - contentHeight) >= 1 { contentHeight = height }
+                    // A ZStack, so the old tab fades out under the new one instead of above it.
+                    ZStack(alignment: .top) {
+                        ScrollView(.vertical) {
+                            tabContent(selection.wrappedValue, columns: columns)
+                                .frame(width: innerWidth)
+                                // Rounded + thresholded so sub-point jitter can't ping-pong the frame, and
+                                // applied on the next run-loop turn so the MenuBarExtra window isn't resized
+                                // from inside its own layout pass ("already being laid out" loop).
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { height in
+                                    guard abs(height - (measuredHeight ?? 0)) >= 1 else { return }
+                                    DispatchQueue.main.async { fit(to: height) }
                                 }
-                            }
+                        }
+                        // No scroll bar flashing while the menu is only growing to fit.
+                        .scrollIndicators(showsScrollBar ? .automatic : .never)
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(width: innerWidth, height: min(measuredHeight ?? contentHeight, maxContentHeight))
+                        .id(selection.wrappedValue) // fresh scroll position per tab
+                        .transition(PKMotion.swapTransition)
                     }
-                    .scrollIndicators(.automatic)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(width: innerWidth, height: min(contentHeight, maxContentHeight))
-                    .id(selection.wrappedValue) // fresh scroll position per tab
+                    // Only this height springs. The tab is full size from the start and the window's
+                    // edge uncovers it, so nothing is cut off in the middle of the menu.
+                    .frame(width: innerWidth, height: min(contentHeight, maxContentHeight), alignment: .top)
                 }
             }
             .padding(Self.padding)
@@ -150,7 +167,29 @@ struct MenuContentView: View {
 
     private func select(_ tab: MenuTab) {
         guard visibleTabs.contains(tab) else { return }
-        withAnimation(.easeOut(duration: 0.15)) { setSelectedTab(tab) }
+        withAnimation(PKMotion.shift) { setSelectedTab(tab) }
+    }
+
+    /// Springs the menu to its content's height, or sets it straight away while the menu is closed.
+    private func fit(to height: CGFloat) {
+        guard abs(height - (measuredHeight ?? 0)) >= 1 else { return }
+        let isFirst = measuredHeight == nil
+        measuredHeight = height
+        let limit = maxContentHeight
+        guard MenuBarController.shared.isShown, !isFirst else {
+            stepper.stop()
+            contentHeight = height
+            return
+        }
+        let goal = min(height, limit)
+        // The menu never gets shorter than its rail. Springing to that height, not to one it can't
+        // reach, lets it settle softly instead of stopping dead.
+        let floor = (MenuBarController.shared.contentHeight ?? 0) - railSlack.value - Self.heightAroundTab
+        stepper.run(from: max(min(contentHeight, limit), floor), to: max(goal, floor)) {
+            contentHeight = $0
+        } done: {
+            contentHeight = height // not cut to this screen: the next one may be taller
+        }
     }
 
     /// Saves the selection, remembering tool (non-stat) tabs as the fallback for a collapsed stats row.
@@ -198,7 +237,7 @@ struct MenuContentView: View {
                         .frame(width: 20, height: 16)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .help("Choose which tools show here")
             }
             .padding(.horizontal, 2)
@@ -207,6 +246,12 @@ struct MenuContentView: View {
         }
         .padding(.vertical, 2) // keeps glass edges from being clipped by the scroll view
     }
+}
+
+/// The rail's spare height. A plain class: it changes on every step of the spring, and nothing
+/// needs redrawing for it.
+private final class RailSlack {
+    var value: CGFloat = 0
 }
 
 /// A tab's own content (tool grid and its extras, a stat card, or a feature panel), without
@@ -306,8 +351,8 @@ private struct ToolButton: View {
                 subtitle: tool == .keepAwake && isOn ? KeepAwake.shared.shortRemainingText : nil
             )
         }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { isHovering = inside } }
         .contextMenu {
             if tool == .keepAwake {
                 KeepAwakeContextMenu()

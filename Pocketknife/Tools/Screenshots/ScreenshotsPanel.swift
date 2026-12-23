@@ -217,8 +217,8 @@ private struct ScreenshotTile: View {
                 }
             }
             .contentShape(shape)
-            .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
+            .animation(PKMotion.hover, value: hovering)
             .onTapGesture { library.quickLook(item) }
             .onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
             .contextMenu { menu }
@@ -308,8 +308,8 @@ private struct TileActionButton: View {
                 .background(Circle().fill(hovering ? color : Color.black.opacity(0.35)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(help)
         .accessibilityLabel(help)
     }

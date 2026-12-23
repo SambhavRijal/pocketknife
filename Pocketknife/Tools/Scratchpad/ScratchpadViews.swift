@@ -99,7 +99,7 @@ struct ScratchpadWindowView: View {
                 )
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .help(help)
     }
 }
@@ -171,7 +171,7 @@ struct ScratchpadTabStrip: View {
                 }
                 .scrollIndicators(.never)
                 .onChange(of: pad.selectedID) { _, id in
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                    withAnimation(PKMotion.shift) { proxy.scrollTo(id) }
                 }
             }
 
@@ -184,7 +184,7 @@ struct ScratchpadTabStrip: View {
                     .background(Color.primary.opacity(0.08), in: Circle())
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .help("New tab (⌘T)")
         }
     }
@@ -221,7 +221,7 @@ struct ScratchpadTabStrip: View {
                             .frame(width: 13, height: 13)
                             .background(Color.primary.opacity(0.10), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                     .help("Close tab")
                 }
             }
@@ -244,7 +244,7 @@ struct ScratchpadTabStrip: View {
             .draggable(note.id.uuidString)
             .dropDestination(for: String.self) { items, _ in
                 guard let raw = items.first, let dragged = UUID(uuidString: raw) else { return false }
-                withAnimation(.easeOut(duration: 0.15)) { pad.move(dragged, before: note.id) }
+                withAnimation(PKMotion.shift) { pad.move(dragged, before: note.id) }
                 return true
             }
             .contextMenu {

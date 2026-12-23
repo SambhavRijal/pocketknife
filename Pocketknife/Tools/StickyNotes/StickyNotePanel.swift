@@ -125,7 +125,7 @@ struct StickyNoteView: View {
             .background(note.color.paper)
             .environment(\.colorScheme, .light)
             .ignoresSafeArea()
-            .animation(.easeOut(duration: 0.15), value: note.color)
+            .animation(PKMotion.swap, value: note.color)
             .onAppear {
                 if note.isEmpty { isEditing = true }
             }
@@ -160,7 +160,7 @@ struct StickyNoteView: View {
                     .font(.system(size: 11, weight: .semibold))
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .menuIndicator(.hidden)
             .fixedSize()
             .frame(width: 22, height: 20)
@@ -200,7 +200,7 @@ struct StickyNoteView: View {
                 .frame(width: 22, height: 20)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .help(help)
     }
 }

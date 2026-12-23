@@ -111,7 +111,7 @@ struct ClipboardPanel: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .help("Clear search")
             }
         }
@@ -230,7 +230,7 @@ private struct ClipboardPanelRow: View {
         .padding(.vertical, 5)
         .background(shape.fill(Color.primary.opacity(hovering ? 0.07 : 0)))
         .contentShape(shape)
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .onTapGesture { copy(plainText: false) }
         .help("Click to copy")
         .contextMenu {

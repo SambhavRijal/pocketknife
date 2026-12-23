@@ -50,7 +50,7 @@ private struct ToolPicker: View {
                     .padding(.vertical, 6)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .help(tool.longTitle)
                 .accessibilityLabel(tool.longTitle)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -148,7 +148,7 @@ private struct FileRow: View {
                 Image(systemName: "xmark.circle.fill")
                     .foregroundStyle(.tertiary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .disabled(media.isWorking)
             .help("Remove")
         }
@@ -371,14 +371,14 @@ private struct RunSection: View {
                 } label: {
                     Label(runTitle, systemImage: media.tool.symbol)
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(media.canRun ? Color.white : .secondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 32)
                         .background(Color(nsColor: media.tool.color).gradient.opacity(media.canRun ? 1 : 0.4),
                                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .disabled(!media.canRun)
             }
 

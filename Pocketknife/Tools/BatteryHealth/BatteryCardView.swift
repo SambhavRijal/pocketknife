@@ -191,10 +191,12 @@ private struct BatteryRing: View {
         ZStack {
             Circle()
                 .stroke(Color.primary.opacity(0.10), lineWidth: 6)
+                .padding(3)
             Circle()
                 .trim(from: 0, to: min(max(fraction, 0), 1))
                 .stroke(color.gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+                .padding(3)
             VStack(spacing: 0) {
                 if isCharging {
                     Image(systemName: "bolt.fill")
@@ -207,7 +209,7 @@ private struct BatteryRing: View {
             }
         }
         .frame(width: 64, height: 64)
-        .animation(.easeOut(duration: 0.3), value: fraction)
+        .animation(PKMotion.shift, value: fraction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Battery")
         .accessibilityValue(label)

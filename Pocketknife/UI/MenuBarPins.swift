@@ -472,7 +472,7 @@ private struct WeatherPinCard: View {
                 if let conditions = weather.conditions {
                     HStack(spacing: 12) {
                         Image(systemName: conditions.symbol)
-                            .symbolRenderingMode(.multicolor)
+                            .weatherSymbolStyle()
                             .font(.system(size: 30))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(weather.formatted(conditions.temperature))
@@ -516,7 +516,7 @@ struct PinToMenuBarButton: View {
                 .frame(width: 20, height: 16)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .help(isPinned ? "Remove \(pin.title) from the menu bar" : "Pin \(pin.title) to the menu bar")
         .accessibilityLabel(isPinned ? "Unpin \(pin.title) from the menu bar" : "Pin \(pin.title) to the menu bar")
     }
@@ -549,7 +549,7 @@ private struct PinDetailView: View {
                     .panelCard(cornerRadius: 7)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .foregroundStyle(.secondary)
         }
     }

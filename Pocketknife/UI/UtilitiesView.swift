@@ -16,7 +16,7 @@ struct UtilitiesView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Button {
-                        withAnimation(.easeOut(duration: 0.15)) { openRaw = "" }
+                        withAnimation(PKMotion.shift) { openRaw = "" }
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 11, weight: .semibold))
@@ -24,32 +24,35 @@ struct UtilitiesView: View {
                             .panelCard(cornerRadius: 7)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PKPressStyle())
                     .foregroundStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                     .help("Back to Utilities")
 
-                    Label(open.title, systemImage: open.symbol)
+                    Label {
+                        Text(open.title)
+                    } icon: {
+                        Image(systemName: open.symbol).foregroundStyle(open.color)
+                    }
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(open.color, .primary)
                         .lineLimit(1)
                     Spacer()
                 }
                 open.panel()
             }
-            .transition(.move(edge: .trailing).combined(with: .opacity))
+            .transition(PKMotion.pageTransition)
         } else {
             PKCard {
                 VStack(spacing: 0) {
                     ForEach(Array(registry.utilities.enumerated()), id: \.element) { index, item in
                         if index > 0 { PKDivider() }
                         UtilityRow(item: item) {
-                            withAnimation(.easeOut(duration: 0.15)) { openRaw = item.id }
+                            withAnimation(PKMotion.shift) { openRaw = item.id }
                         }
                     }
                 }
             }
-            .transition(.opacity)
+            .transition(PKMotion.pageTransition)
 
             Button {
                 MenuBarPopover.dismiss()
@@ -78,7 +81,7 @@ struct UtilitiesView: View {
                 .panelCard(cornerRadius: 10)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
         }
     }
 }
@@ -121,7 +124,7 @@ private struct UtilityRow: View {
             .background(Color.primary.opacity(hovering ? 0.06 : 0))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
     }
 }

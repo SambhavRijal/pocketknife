@@ -199,8 +199,8 @@ struct AppUpdatesPanel: View {
         Button {
             model.openAppStoreUpdates()
         } label: {
-            HStack(spacing: 9) {
-                UpdatesIconTile(symbol: "bag.fill", color: .blue)
+            HStack(spacing: 10) {
+                UpdatesIconTile(symbol: "bag.fill", color: .blue, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Open App Store updates")
                         .font(.system(size: 12, weight: .semibold))
@@ -217,7 +217,7 @@ struct AppUpdatesPanel: View {
             .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .panelCard()
         .help("Opens the App Store's Updates page. `brew install mas` lets Pocketknife list and install them.")
     }

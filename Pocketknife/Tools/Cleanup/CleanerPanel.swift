@@ -177,7 +177,7 @@ private struct CleanerCategoryRow: View {
                     .frame(width: 18)
 
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                    withAnimation(PKMotion.shift) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 6) {
                         VStack(alignment: .leading, spacing: 1) {
@@ -200,7 +200,7 @@ private struct CleanerCategoryRow: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PKPressStyle())
                 .disabled(category.items.isEmpty)
             }
 
@@ -298,8 +298,8 @@ private struct CleanerItemRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
+            .buttonStyle(PKPressStyle())
+            .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         }
         .help("Open " + CleanupFS.displayPath(item.url) + " in Finder")
         .contextMenu {

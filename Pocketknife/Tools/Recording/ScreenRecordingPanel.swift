@@ -32,7 +32,7 @@ struct ScreenRecordingPanel: View {
                 .background(Color.red.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PKPressStyle())
             .disabled(recorder.phase == .saving)
             .help(recorder.isRecording ? "Stop and save the recording" : "Start recording")
 
@@ -148,7 +148,7 @@ private struct SourceTile: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

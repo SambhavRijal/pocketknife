@@ -15,7 +15,7 @@ struct MenuPanelHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             if appearance.showsNepaliDate {
-                NepaliDateLabel()
+                NepaliDateLabel().offset(x: -4)
             } else {
                 Text("Pocketknife")
                     .font(.system(size: 13, weight: .semibold))
@@ -24,7 +24,7 @@ struct MenuPanelHeader: View {
             Spacer(minLength: 6)
 
             if weather.isEnabled {
-                WeatherChip()
+                WeatherChip().offset(x: 2)
             }
         }
         .frame(height: 36)
@@ -65,8 +65,8 @@ struct NepaliDateLabel: View {
                             .fill(Color.primary.opacity(hovering ? 0.07 : 0))
                     )
                 }
-                .buttonStyle(.plain)
-                .onHover { hovering = $0 }
+                .buttonStyle(PKPressStyle())
+                .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
                 .overlay(alignment: .topLeading) {
                     if MenuBarPins.shared.isPinned(.nepaliDate) { PinnedBadge(size: 7).offset(x: -2, y: -2) }
                 }
@@ -102,7 +102,7 @@ struct WeatherChip: View {
             HStack(spacing: 5) {
                 if let conditions = weather.conditions {
                     Image(systemName: conditions.symbol)
-                        .symbolRenderingMode(.multicolor)
+                        .weatherSymbolStyle()
                         .font(.system(size: 15))
                     Text(weather.formatted(conditions.temperature))
                         .font(.system(size: 17, weight: .light))
@@ -124,8 +124,8 @@ struct WeatherChip: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(PKPressStyle())
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(helpText)
         .accessibilityLabel(helpText)
         .overlay(alignment: .topLeading) {
@@ -160,7 +160,7 @@ private struct WeatherDetails: View {
             if let conditions = weather.conditions {
                 HStack(spacing: 10) {
                     Image(systemName: conditions.symbol)
-                        .symbolRenderingMode(.multicolor)
+                        .weatherSymbolStyle()
                         .font(.system(size: 30))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(weather.formatted(conditions.temperature))
@@ -224,6 +224,24 @@ private struct WeatherDetails: View {
         GridRow {
             Text(title).foregroundStyle(.secondary)
             Text(value).monospacedDigit()
+        }
+    }
+}
+
+extension View {
+    /// Weather symbols in their own colours. In light mode their white clouds can't be seen on
+    /// the menu, so there they take the text colour.
+    func weatherSymbolStyle() -> some View { modifier(WeatherSymbolStyle()) }
+}
+
+private struct WeatherSymbolStyle: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        if scheme == .dark {
+            content.symbolRenderingMode(.multicolor)
+        } else {
+            content.symbolRenderingMode(.hierarchical).foregroundStyle(.primary)
         }
     }
 }
@@ -321,6 +339,8 @@ struct MenuSideRail: View {
     let hasStatTabs: Bool
     let isStatsExpanded: Bool
     let onToggleStats: () -> Void
+    /// How much taller the rail is than it needs to be.
+    let onSlackChange: (CGFloat) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var indicator
@@ -329,7 +349,7 @@ struct MenuSideRail: View {
     /// with a SwiftUI animation: the MenuBarExtra window jumps straight to its final size and
     /// skips animated layout, so each frame has to be a real state change to grow the window too.
     @State private var statsReveal: CGFloat?
-    @State private var revealTask: Task<Void, Never>?
+    @State private var stepper = SpringStepper()
     @AppStorage("store.visited") private var storeVisited = false
 
     private var storeHelp: String {
@@ -369,6 +389,7 @@ struct MenuSideRail: View {
             }
 
             Spacer(minLength: 12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height - 12 } action: { onSlackChange($0) }
 
             // The Tool Store, always visible so people find it. A dot until it's first opened,
             // and while tool updates are waiting.
@@ -401,38 +422,17 @@ struct MenuSideRail: View {
             animateReveal(to: expanded ? 1 : 0)
         }
         .onAppear {
-            if revealTask == nil { setReveal(isStatsExpanded ? 1 : 0) }
+            if !stepper.isRunning { setReveal(isStatsExpanded ? 1 : 0) }
         }
         .onDisappear {
-            revealTask?.cancel()
-            revealTask = nil
+            stepper.stop()
             setReveal(isStatsExpanded ? 1 : 0)
         }
     }
 
-    /// Eases the stat tabs open or shut over ~0.18 s, one real layout pass per step (~120 Hz).
+    /// Unfolds or folds the stat tabs, one real layout pass per screen refresh.
     private func animateReveal(to target: CGFloat) {
-        revealTask?.cancel()
-        let start = statsReveal ?? (1 - target)
-        guard !reduceMotion, start != target else {
-            setReveal(target)
-            revealTask = nil
-            return
-        }
-        // Shorter when reversing part-way through.
-        let duration = 0.18 * Double(abs(target - start))
-        revealTask = Task { @MainActor in
-            let began = Date()
-            while !Task.isCancelled {
-                let t = min(1, Date().timeIntervalSince(began) / max(duration, 0.01))
-                // Ease in-out (cubic).
-                let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
-                setReveal(start + (target - start) * CGFloat(eased))
-                if t >= 1 { break }
-                try? await Task.sleep(for: .milliseconds(8))
-            }
-            if !Task.isCancelled { revealTask = nil }
-        }
+        stepper.run(from: statsReveal ?? (1 - target), to: target, step: setReveal)
     }
 
     /// Sets the reveal with animations off, so no SwiftUI animation fights the manual steps.
@@ -443,7 +443,7 @@ struct MenuSideRail: View {
     }
 
     private func choose(_ tab: MenuTab) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.1) : .snappy(duration: 0.22)) { selection = tab }
+        withAnimation(PKMotion.shift) { selection = tab }
     }
 }
 
@@ -504,7 +504,7 @@ private struct RailTabButton: View {
                 }
                 .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .foregroundStyle(isActive ? Color.accentColor : (hovering ? Color.primary : Color.secondary))
         .frame(maxWidth: .infinity)
         .overlay(alignment: .leading) {
@@ -516,7 +516,7 @@ private struct RailTabButton: View {
                     .matchedGeometryEffect(id: "notch", in: namespace)
             }
         }
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(tab.title)
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isActive ? .isSelected : [])
@@ -543,9 +543,9 @@ private struct RailStatsFold: View {
             .frame(width: 32, height: 14)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .foregroundStyle(hovering ? Color.primary : Color.secondary.opacity(0.7))
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(isExpanded ? "Hide stats" : "Show stats")
         .accessibilityLabel("Stats tabs")
         .accessibilityValue(isExpanded ? "Shown" : "Hidden")
@@ -586,9 +586,9 @@ private struct RailIconButton: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .foregroundStyle(tint.map { hovering ? $0 : $0.opacity(0.85) } ?? (hovering ? Color.primary : Color.secondary))
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(PKMotion.hover) { hovering = inside } }
         .help(help)
         .accessibilityLabel(help)
     }

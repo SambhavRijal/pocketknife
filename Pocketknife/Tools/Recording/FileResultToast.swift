@@ -151,6 +151,6 @@ private struct FileResultToastView: View {
                 .background(Color.primary.opacity(0.09), in: Capsule())
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
     }
 }

@@ -205,7 +205,7 @@ struct CleanupCheckbox: View {
                 .frame(width: 18, height: 18)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PKPressStyle())
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.4)
         .accessibilityLabel(isOn ? "Selected" : "Not selected")
@@ -259,7 +259,7 @@ struct CleanupSummaryCard: View {
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PKPressStyle())
                         .help("Dismiss")
                     }
                 }
