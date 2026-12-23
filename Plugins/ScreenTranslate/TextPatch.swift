@@ -17,51 +17,105 @@ final class TextPatch: @unchecked Sendable {
     var isDrawing = false
     /// Patches this one takes the place of once it is drawn.
     var replaces: [Int] = []
+    var image: CGImage?
+    /// The rows it was read from, to be read again once this is gone.
+    let rowHashes: [UInt64]
+
+    let block: ScreenTextBlock
+    /// Where it was when it was read.
+    let originalY: CGFloat
     private let foreground: UInt8
     private let colorSpace: CGColorSpace
-    var image: CGImage?
-
-    private let block: ScreenTextBlock
+    /// The original's text painted over, transparent wherever there was none.
     private let erased: [UInt8]
     private let useDarkLabel: Bool
-    private let colors: LTColors
+    private let pictures: [CGImage?]
     private enum Anchor { case left, centre, right }
     private let anchor: Anchor
     private var font: FontMatcher.Match
+    private var spanWeights: [NSFont.Weight] = []
     private let baseline: CGFloat, inkLeft: CGFloat, inkRight: CGFloat   // inside the patch
+    /// How much further in the first line starts than the others.
+    private let indent: CGFloat
+    private let color: PixelColor
+    /// It stands inside a button or tag.
+    private let isBoxed: Bool
+    /// Another text of the same line follows it.
+    private let isBeside: Bool
 
     init?(block: ScreenTextBlock, frame: CapturedFrame, matchColors: Bool) {
-        let r = block.rect.insetBy(dx: -4, dy: -3).integral
-            .intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
-        guard r.width > 8, r.height > 8 else { return nil }
+        let screen = CGRect(x: 0, y: 0, width: frame.width, height: frame.height).intersection(block.limits).integral
+        // A highlight reaches further than its letters.
+        let highlights = block.pieces.flatMap { piece -> [CGRect] in
+            guard case .words(_, let own, let spans) = piece.content else { return [] }
+            return ([own] + spans.map(\.style)).compactMap(\.highlight?.rect)
+        }
+        let r = highlights.reduce(block.rect.insetBy(dx: -4, dy: -3)) { $0.union($1.insetBy(dx: -2, dy: -2)) }.integral.intersection(screen)
+        guard r.width > 8, r.height > 8, let style = block.pieces.lazy.compactMap({ piece -> TextStyle? in
+            if case .words(_, let style, _) = piece.content { return style }
+            return nil
+        }).first else { return nil }
         var x = Int(r.minX), y = Int(r.minY), w = Int(r.width), h = Int(r.height)
-        let lineH = Int(block.lineHeight), fw = Int32(frame.width), fh = Int32(frame.height)
+        let lineH = Int(block.lineHeight), fw = Int32(frame.width), fh = Int32(frame.height), count = block.lines.count
+        let blockLeft = block.lines.map(\.minX).min()!
 
-        // Marks above and below Devanagari letters need empty rows. Take at most
-        // half of the gap, so two neighbours never meet.
+        // Marks above and below Devanagari letters need empty rows, and a longer translation may
+        // need another line. Take at most half of the gap, so two neighbours never meet.
         var above: Int32 = 0, below: Int32 = 0
-        lt_free_rows(frame.luma, fw, fh, Int32(x), Int32(y), Int32(w), Int32(h), Int32(lineH * 2 / 3), &above, &below)
-        y -= Int(above) / 2; h += Int(above) / 2 + Int(below) / 2
+        lt_free_rows(frame.luma, fw, fh, Int32(x), Int32(y), Int32(w), Int32(h), Int32(lineH * 2), &above, &below)
+        above = min(above, Int32(lineH * 2 / 3), Int32(CGFloat(y) - screen.minY) * 2)
+        below = min(below, Int32(screen.maxY) - Int32(y + h))
+        y -= Int(above) / 2; h += Int(above) / 2 + max(0, Int(below) / 2)
 
         // Which edge stays fixed: left for most text, centre in buttons, right for
         // values at the end of a row. Spare room beside it may hold a longer word.
         var left: Int32 = 0, right: Int32 = 0
         let limit = Int32(max(w, lineH * 12))
-        lt_free_space(frame.luma, fw, fh, Int32(x), Int32(y), Int32(w), Int32(h),
-                      limit, &left, &right)
-        if block.lines.count > 1 {
-            anchor = block.lines.contains { abs($0.minX - block.rect.minX) > block.lineHeight } ? .centre : .left
-        } else {
-            if left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) { anchor = .centre }
-            else if Int(right) < lineH && Int(left) > lineH * 3 { anchor = .right }
-            else { anchor = .left }
-            let growLeft = anchor == .left ? 0 : Int(left) * 45 / 100
-            let growRight = anchor == .right ? 0 : Int(right) * (anchor == .left ? 54 : 45) / 100
-            x -= growLeft; w += growLeft + growRight
+        // The text's own rows, without the margin: something close above or below isn't beside it.
+        let core = block.rect.insetBy(dx: 0, dy: count == 1 ? block.lineHeight * 0.1 : 0).integral.intersection(screen)
+        lt_free_space(frame.luma, fw, fh, Int32(x), Int32(core.minY), Int32(w), Int32(core.height), limit, &left, &right)
+        left = max(0, min(left, Int32(x) - Int32(screen.minX))); right = max(0, min(right, Int32(screen.maxX) - Int32(x + w)))
+        // A button or tag is only as wide as it is, so most of its inside may be used.
+        var isInside = false
+        if count == 1 {
+            var l: Int32 = 0, r2: Int32 = 0
+            lt_free_space(frame.luma, fw, fh, Int32(x), Int32(r.midY - r.height / 6), Int32(w), Int32(r.height / 3), limit, &l, &r2)
+            if l > 0, r2 > 0, l < Int32(lineH * 2), r2 < Int32(lineH * 2), abs(l - r2) <= Int32(max(4, lineH / 4)) {
+                isInside = true; left = l; right = r2
+            }
         }
+        isBoxed = isInside
+        isBeside = block.limits.maxX < CGFloat(frame.width)
+        // Up to a border or the edge of the screen all of the space is free. Up to other text it's
+        // shared, because that may need to grow too.
+        let ref = Int32(frame.luma[Int(core.minY) * frame.width + min(frame.width - 1, x + w)])
+        let isOpen = !isInside && (right >= limit || lt_is_border(frame.luma, fw, Int32(x + w) + right, Int32(core.minY), Int32(core.maxY), ref) != 0)
+        if count > 1 {
+            let rest = block.lines.dropFirst()
+            let isCentred = rest.contains { abs($0.minX - rest.first!.minX) > block.lineHeight * 0.6 } || abs(block.lines[0].minX - rest.first!.minX) > block.lineHeight * 0.6 && abs(block.lines[0].midX - rest.first!.midX) < block.lineHeight * 0.4
+            anchor = isCentred ? .centre : .left
+        } else if !highlights.isEmpty && !isInside {
+            anchor = .left // a tag stays where it starts
+        } else if isInside || left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) {
+            anchor = .centre
+        } else if Int(right) < lineH && Int(left) > lineH * 3 && w < lineH * 9 {
+            anchor = .right
+        } else {
+            anchor = .left
+        }
+        let share: Int = isInside ? 85 : 45
+        let growLeft = anchor == .left ? 0 : Int(left) * (anchor == .right && isBeside ? 80 : share) / 100
+        let growRight = anchor == .right ? 0 : isOpen && anchor == .left ? max(0, Int(right) - lineH / 2) : Int(right) * (anchor == .left ? max(54, share) : share) / 100
+        x -= growLeft; w += growLeft + (highlights.isEmpty ? growRight : isOpen ? growRight : min(growRight, Int(right) * 3 / 10)) // tags keep their distance
+        indent = count > 1 && anchor == .left ? max(0, block.lines[0].minX - blockLeft) : 0
 
         self.block = block; self.text = block.text
-        self.x = x; self.y = y; width = w; height = h
+        self.x = x; self.y = y; originalY = CGFloat(y); width = w; height = h
+        colorSpace = frame.colorSpace
+        useDarkLabel = !matchColors
+        color = style.color
+        background = block.background.luma
+        foreground = style.color.luma
 
         var luma = [UInt8](repeating: 0, count: w * h)
         for row in 0..<h {
@@ -69,75 +123,176 @@ final class TextPatch: @unchecked Sendable {
             luma.replaceSubrange(row * w..<(row + 1) * w, with: frame.luma[from..<from + w])
         }
         source = luma
-        var plain = [UInt8](repeating: 0, count: w * h * 4)
-        colors = frame.bgra.withUnsafeBufferPointer {
-            lt_erase($0.baseAddress, Int32(frame.width * 4), Int32(x), Int32(y), Int32(w), Int32(h), &plain)
+        rowHashes = frame.rowHashes(x: x, y: y, width: w, height: h)
+
+        // Take out the letters, emoji and highlights, and nothing else.
+        var mask = [UInt8](repeating: 0, count: w * h), plain = [UInt8](repeating: 0, count: w * h * 4)
+        let stride = Int32(frame.width * 4), px = Int32(x), py = Int32(y), pw = Int32(w), ph = Int32(h)
+        frame.bgra.withUnsafeBufferPointer { p in
+            func mark(_ r: CGRect, _ bg: [UInt8]?) {
+                let r = r.offsetBy(dx: -CGFloat(x), dy: -CGFloat(y)).integral
+                lt_mark(p.baseAddress, stride, px, py, pw, ph, Int32(r.minX), Int32(r.minY), Int32(r.maxX), Int32(r.maxY), bg, &mask)
+            }
+            for line in block.lines {
+                // Letters can reach out of their line a little, but a tag right above it isn't one of them.
+                let reach = max(1, (line.height * 0.1).rounded())
+                func isFree(_ y: CGFloat) -> Bool {
+                    y < 0 || y >= CGFloat(frame.height) || lt_row_share(p.baseAddress, stride, Int32(y), Int32(line.minX), Int32(line.maxX), block.background.bytes, 24) == 100
+                }
+                let above = isFree(line.minY - reach - 1) ? reach : -1, below = isFree(line.maxY + reach) ? reach : -1
+                mark(CGRect(x: line.minX - 2, y: line.minY - above, width: line.width + 4, height: line.height + above + below), matchColors ? block.background.bytes : nil)
+            }
+            for piece in block.pieces {
+                if case .picture(let rect) = piece.content { mark(rect, nil) }
+            }
+            for h in highlights { mark(h, nil) }
+            lt_fill(p.baseAddress, stride, px, py, pw, ph, mask, block.background.bytes, &plain)
         }
         if !matchColors {
             // Settings ▸ "Match the original's colours" off: a dark label with white text.
-            for i in 0..<w * h { plain[i * 4] = 28; plain[i * 4 + 1] = 28; plain[i * 4 + 2] = 28 }
+            for i in 0..<w * h where mask[i] != 0 { plain[i * 4] = 28; plain[i * 4 + 1] = 28; plain[i * 4 + 2] = 28 }
         }
         erased = plain
-        useDarkLabel = !matchColors
-        colorSpace = frame.colorSpace
-        func lum(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> Int { (Int(b) * 29 + Int(g) * 150 + Int(r) * 77) >> 8 }
-        let bg = lum(colors.bgR, colors.bgG, colors.bgB), fg = lum(colors.fgR, colors.fgG, colors.fgB)
-        background = UInt8(bg)
-        foreground = UInt8(fg)
+        pictures = block.pieces.map { piece in
+            guard case .picture(let rect) = piece.content else { return nil }
+            return frame.cgImage(rect.integral)
+        }
 
-        // First line as an ink map, for font matching.
-        let l = block.lines[0].insetBy(dx: -2, dy: -2).integral
-            .intersection(CGRect(x: x, y: y, width: w, height: h))
-        let lw = Int(l.width), lh = Int(l.height), span = fg == bg ? 1 : fg - bg
-        var ink = [UInt8](repeating: 0, count: max(0, lw * lh))
-        for row in 0..<lh { for col in 0..<lw {
-            let v = Int(luma[(row + Int(l.minY) - y) * w + col + Int(l.minX) - x])
-            ink[row * lw + col] = UInt8(max(0, min(255, (v - bg) * 255 / span)))
-        } }
-        font = FontMatcher.match(text: block.firstLine, ink: ink, width: lw, height: lh)
-        baseline = l.minY - CGFloat(y) + font.baseline
-        inkLeft = l.minX - CGFloat(x) + font.left
-        inkRight = l.minX - CGFloat(x) + font.right
+        font = Self.match(block.sample, style.background, block.language, frame)
+        baseline = block.sample.rect.minY - CGFloat(y) + font.baseline
+        inkLeft = (block.lines[0].minX - indent) - CGFloat(x) + (block.sample.rect.minX == block.lines[0].minX ? font.left : 1)
+        inkRight = block.lines[0].maxX - CGFloat(x)
+        for piece in block.pieces {
+            guard case .words(let text, let own, let spans) = piece.content else { continue }
+            for look in [own] + spans.map(\.style) {
+                // Two letters say little about weight.
+                let isEnough = look.sample.text.count > 2 && look.sample.rect != block.sample.rect && text.count > 2
+                let own = isEnough ? Self.match(look.sample, look.background, block.language, frame).weight : font.weight
+                // Bold in the middle of regular text is meant; a shade heavier is a measuring error.
+                spanWeights.append(abs(own.rawValue - font.weight.rawValue) >= 0.3 ? own : font.weight)
+            }
+        }
+    }
+
+    private static func match(_ sample: (text: String, rect: CGRect), _ background: PixelColor, _ language: String?, _ frame: CapturedFrame) -> FontMatcher.Match {
+        // Twenty letters are as telling as a hundred, and quicker.
+        let r = sample.rect.integral.intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+        guard !r.isNull, r.width >= 3, r.height >= 3 else {
+            return FontMatcher.Match(family: .system, weight: .regular, size: max(8, sample.rect.isNull ? 14 : sample.rect.height * 0.75), left: 2, baseline: sample.rect.isNull ? 12 : sample.rect.height * 0.8)
+        }
+        let w = Int(r.width), h = Int(r.height)
+        let c = frame.bgra.withUnsafeBufferPointer { lt_cell($0.baseAddress, Int32(frame.width * 4), Int32(r.minX), Int32(r.minY), Int32(w), Int32(h), background.bytes, 0) }
+        let ink = frame.ink(x: Int(r.minX), y: Int(r.minY), width: w, height: h, background: PixelColor(c.bg), color: PixelColor(c.fg))
+        return FontMatcher.match(text: sample.text, language: language, ink: ink, width: w, height: h)
     }
 
     /// Labels that belong together (a menu, a sidebar, a list) get one font and
     /// size, so measuring noise never makes one row look different from the next.
     static func harmonise(_ patches: [TextPatch], with shown: [TextPatch]) {
-        for p in patches {
-            let family = (shown + patches).filter { q in
+        struct Look: Hashable { var family: FontMatcher.Family, weight: NSFont.Weight, size: CGFloat }
+        let all = shown + patches
+        let chosen = patches.map { p -> Look? in
+            let family = all.filter { q in
                 abs(q.inkLeft + CGFloat(q.x) - p.inkLeft - CGFloat(p.x)) <= 4
-                    && abs(q.font.font.pointSize - p.font.font.pointSize) <= 2
-                    && abs(Int(q.colors.fgR) - Int(p.colors.fgR)) < 24
-                    && abs(Int(q.colors.fgG) - Int(p.colors.fgG)) < 24
-                    && abs(Int(q.colors.fgB) - Int(p.colors.fgB)) < 24
+                    && abs(q.font.size - p.font.size) <= max(1.5, p.font.size * 0.07)
+                    && abs(q.font.weight.rawValue - p.font.weight.rawValue) < 0.2
+                    && q.color.distance(to: p.color) < 72
             }
-            let counts = Dictionary(grouping: family) { "\($0.font.font.fontName) \($0.font.font.pointSize)" }
-            guard let common = counts.max(by: { ($0.value.count, $0.key) < ($1.value.count, $1.key) })?.value,
-                  common.count > 1 else { continue }
-            p.font.font = common[0].font.font
-            p.font.isSerif = common[0].font.isSerif
+            // Longer texts are measured more exactly, so they count for more.
+            var votes: [Look: Int] = [:]
+            for q in family { votes[Look(family: q.font.family, weight: q.font.weight, size: q.font.size), default: 0] += min(20, q.block.sample.text.count) }
+            return votes.max { ($0.value, $0.key.size) < ($1.value, $1.key.size) }?.key
+        }
+        for (p, look) in zip(patches, chosen) {
+            guard let look else { continue }
+            let old = p.font.weight
+            p.font.family = look.family; p.font.size = look.size; p.font.weight = look.weight
+            p.spanWeights = p.spanWeights.map { $0 == old ? look.weight : $0 }
         }
     }
 
-    /// Draws the translation exactly where the original stood: same size, same
-    /// baselines, same fixed edge, never more lines than before. Text that is too
-    /// long is set slightly narrower, then at most a tenth smaller, and only then cut
-    /// with an ellipsis.
-    func render(_ translation: String) -> CGImage? {
-        let color = useDarkLabel
-            ? CGColor(gray: 1, alpha: 1)
-            : CGColor(colorSpace: colorSpace, components: [CGFloat(colors.fgR) / 255, CGFloat(colors.fgG) / 255,
-                                                           CGFloat(colors.fgB) / 255, 1])!
-        func attributes(_ scale: CGFloat) -> [NSAttributedString.Key: Any] {
-            [.font: FontMatcher.font(for: font, text: translation, size: font.font.pointSize * scale),
-             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color]
+    // MARK: Drawing
+
+    private static let pictureKey = NSAttributedString.Key("pocketknife.picture")
+    private static let highlightKey = NSAttributedString.Key("pocketknife.highlight")
+
+    private final class HighlightBox { let value: TextStyle.Highlight, color: CGColor, isTag: Bool; init(_ v: TextStyle.Highlight, _ c: CGColor, _ t: Bool) { value = v; color = c; isTag = t } }
+    private final class PictureBox { let width, ascent, descent: CGFloat; init(_ w: CGFloat, _ a: CGFloat, _ d: CGFloat) { width = w; ascent = a; descent = d } }
+
+    private func cgColor(_ c: PixelColor) -> CGColor {
+        CGColor(colorSpace: colorSpace, components: [CGFloat(c.r) / 255, CGFloat(c.g) / 255, CGFloat(c.b) / 255, 1])!
+    }
+
+    /// The whole translation with the original's colours, highlights and emoji.
+    private func compose(_ answers: [String: String?], scale: CGFloat, tracking: CGFloat) -> NSAttributedString {
+        let result = NSMutableAttributedString(), size = font.size * scale
+        var weightIndex = 0
+        func attributes(_ style: TextStyle, _ text: String, _ weight: NSFont.Weight, isTag: Bool = false) -> [NSAttributedString.Key: Any] {
+            var match = font
+            match.weight = weight
+            var a: [NSAttributedString.Key: Any] = [
+                .font: FontMatcher.font(for: match, text: text, size: size),
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): useDarkLabel ? CGColor(gray: 1, alpha: 1) : cgColor(style.color),
+            ]
+            if tracking != 0 { a[NSAttributedString.Key(kCTKernAttributeName as String)] = tracking * size }
+            if let h = style.highlight, !useDarkLabel { a[Self.highlightKey] = HighlightBox(h, cgColor(style.background), isTag) }
+            return a
         }
-        var style = attributes(1)
-        var setter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: translation, attributes: style))
-        let count = block.lines.count, total = (translation as NSString).length
+        for (index, piece) in block.pieces.enumerated() {
+            switch piece.content {
+            case .words(let words, let style, let spans):
+                let weights = spanWeights[weightIndex..<weightIndex + spans.count + 1].map { $0 }
+                weightIndex += spans.count + 1
+                let text = Self.answer(words, answers) ?? words
+                if index > 0 {
+                    // Keep the space there was, but always at least a word's.
+                    let space = NSMutableAttributedString(string: " ", attributes: attributes(style, text, weights[0]))
+                    space.removeAttribute(Self.highlightKey, range: NSRange(location: 0, length: 1))
+                    // A tag's own margins count as well.
+                    var room = piece.gap + (style.highlight?.left ?? 0)
+                    if case .words(_, let before, let inside) = block.pieces[index - 1].content { room += (inside.last?.style ?? before).highlight?.right ?? 0 }
+                    if room > size * 0.7 || room > piece.gap {
+                        space.addAttribute(NSAttributedString.Key(kCTKernAttributeName as String), value: max(0, min(room, size * 3) * scale - size * 0.27), range: NSRange(location: 0, length: 1))
+                    }
+                    result.append(space)
+                }
+                let part = NSMutableAttributedString(string: text, attributes: attributes(style, text, weights[0], isTag: true))
+                var taken: [NSRange] = []
+                for (i, span) in spans.enumerated() {
+                    guard let range = SpanFinder.find(Self.answer(span.text, answers) ?? span.text, in: text, avoiding: taken) else { continue }
+                    taken.append(range)
+                    part.addAttributes(attributes(span.style, text, weights[i + 1]), range: range)
+                    if span.style.highlight == nil { part.removeAttribute(Self.highlightKey, range: range) }
+                }
+                result.append(part)
+            case .picture(let rect):
+                let gap = index > 0 ? min(max(piece.gap, 1), size) * scale : 0
+                let line = block.lines.min { abs($0.midY - rect.midY) < abs($1.midY - rect.midY) }!
+                let lineBase = line.minY + (baseline + originalY - block.lines[0].minY)
+                let box = PictureBox(rect.width * scale + gap, (lineBase - rect.minY) * scale, max(0, rect.maxY - lineBase) * scale)
+                var callbacks = CTRunDelegateCallbacks(version: kCTRunDelegateVersion1, dealloc: { Unmanaged<PictureBox>.fromOpaque($0).release() },
+                                                       getAscent: { Unmanaged<PictureBox>.fromOpaque($0).takeUnretainedValue().ascent },
+                                                       getDescent: { Unmanaged<PictureBox>.fromOpaque($0).takeUnretainedValue().descent },
+                                                       getWidth: { Unmanaged<PictureBox>.fromOpaque($0).takeUnretainedValue().width })
+                let delegate = CTRunDelegateCreate(&callbacks, Unmanaged.passRetained(box).toOpaque())!
+                result.append(NSAttributedString(string: "\u{FFFC}", attributes: [
+                    .font: FontMatcher.font(for: font, text: "", size: size),
+                    NSAttributedString.Key(kCTRunDelegateAttributeName as String): delegate, Self.pictureKey: index,
+                ]))
+            }
+        }
+        return result
+    }
+
+    private static func answer(_ text: String, _ answers: [String: String?]) -> String? { answers[text] ?? nil }
+
+    /// Draws the translation where the original stood: same size, same baselines, same fixed edge.
+    /// Text that is too long first uses the free lines and space there are, then gets slightly
+    /// tighter and smaller, never squeezed, and only at the very end is it cut with an ellipsis.
+    func render(_ answers: [String: String?]) -> CGImage? {
+        let count = block.lines.count
         let blockLeft = block.rect.minX - CGFloat(x), blockRight = block.rect.maxX - CGFloat(x)
-        let middle = count > 1 ? (blockLeft + blockRight) / 2 : (inkLeft + inkRight) / 2
-        let end = CGFloat(width) - 2
+        let middle = (blockLeft + blockRight) / 2, end = CGFloat(width) - 2
         let room: CGFloat
         switch anchor {
         case .left: room = end - inkLeft
@@ -145,40 +300,70 @@ final class TextPatch: @unchecked Sendable {
         case .right: room = inkRight - 2
         }
         guard room > 4 else { return nil }
+        let pitch = count > 1 ? (block.lines[count - 1].midY - block.lines[0].midY) / CGFloat(count - 1) : 0
+        /// From the top of the first line to the lowest place a letter may reach.
+        let top = baseline - font.size * 0.9, depth = CGFloat(height) - top
 
-        func breakLines(_ narrow: CGFloat) -> [CFRange] {
+        struct Layout { var lines: [CTLine]; var pitch: CGFloat; var scale: CGFloat; var fits: Bool }
+        func layout(_ scale: CGFloat, _ tracking: CGFloat, last isLast: Bool) -> Layout {
+            let string = compose(answers, scale: scale, tracking: tracking)
+            let setter = CTTypesetterCreateWithAttributedString(string), total = string.length
+            let tight = font.size * scale * 1.22
+            // English needs less space between lines than Japanese, which can make room for one more.
+            var allowed = count, step = pitch
+            var ranges = breakLines(setter, total, count == 1 ? 1 : .max)
+            if ranges.count > count || !fits(setter, ranges) {
+                ranges = breakLines(setter, total, .max)
+                let most = max(count, Int((depth - font.size * scale * 0.25 - font.size * 0.9) / tight) + 1)
+                let isBroken = ranges.dropFirst().contains { range in
+                    let around = (string.string as NSString).substring(with: NSRange(location: range.location - 1, length: 2))
+                    return around.allSatisfy { $0.isLetter && !ScreenReader.isCJK($0) }
+                }
+                if ranges.count > count, ranges.count <= most, !isBroken, !isBoxed, count > 1 || block.lineStart == block.lines[0].minX || anchor == .centre {
+                    allowed = ranges.count
+                    step = min(max(pitch, tight), (depth - font.size * 0.9 - font.size * scale * 0.25) / CGFloat(allowed - 1))
+                } else if count == 1 {
+                    ranges = breakLines(setter, total, 1)
+                }
+            }
+            let ok = ranges.count <= allowed && fits(setter, ranges)
+            var lines = ranges.prefix(allowed).map { CTTypesetterCreateLine(setter, $0) }
+            if isLast, !ok, let last = ranges.prefix(allowed).last {
+                let rest = CTTypesetterCreateLine(setter, CFRange(location: last.location, length: total - last.location))
+                var attributes = string.attributes(at: last.location, effectiveRange: nil)
+                attributes[Self.pictureKey] = nil
+                attributes[NSAttributedString.Key(kCTRunDelegateAttributeName as String)] = nil
+                let dots = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
+                lines[lines.count - 1] = CTLineCreateTruncatedLine(rest, Double(room - (lines.count == 1 ? indent : 0)), .end, dots) ?? rest
+            }
+            return Layout(lines: lines, pitch: step, scale: scale, fits: ok)
+        }
+        func breakLines(_ setter: CTTypesetter, _ total: Int, _ most: Int) -> [CFRange] {
             var ranges: [CFRange] = [], at = 0
             while at < total {
-                let n = max(1, count == 1 ? total : CTTypesetterSuggestLineBreak(setter, at, Double(room / narrow)))
+                let space = room - (ranges.isEmpty ? indent : 0)
+                let n = most == 1 ? total : max(1, CTTypesetterSuggestLineBreak(setter, at, Double(space)))
                 ranges.append(CFRange(location: at, length: min(n, total - at)))
                 at += n
             }
             return ranges
         }
-        func fits(_ ranges: [CFRange], _ narrow: CGFloat) -> Bool {
-            ranges.count <= count && ranges.allSatisfy {
-                let line = CTTypesetterCreateLine(setter, $0)
-                return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)) * narrow <= room + 0.5
+        func fits(_ setter: CTTypesetter, _ ranges: [CFRange]) -> Bool {
+            ranges.enumerated().allSatisfy {
+                let line = CTTypesetterCreateLine(setter, $1)
+                return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)) <= room - ($0 == 0 ? indent : 0) + 0.5
             }
-        }
-        var narrow: CGFloat = 1, ranges = breakLines(1)
-        while !fits(ranges, narrow), narrow > 0.83 { narrow -= 0.02; ranges = breakLines(narrow) }
-        if !fits(ranges, narrow) {
-            for scale in [0.95, 0.9] as [CGFloat] {
-                style = attributes(scale)
-                setter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: translation, attributes: style))
-                ranges = breakLines(narrow)
-                if fits(ranges, narrow) { break }
-            }
-        }
-        var lines = ranges.prefix(count).map { CTTypesetterCreateLine(setter, $0) }
-        if !fits(ranges, narrow), let last = ranges.prefix(count).last {
-            let rest = CTTypesetterCreateLine(setter, CFRange(location: last.location, length: total - last.location))
-            let dots = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: style))
-            lines[lines.count - 1] = CTLineCreateTruncatedLine(rest, Double(room / narrow), .end, dots) ?? rest
         }
 
-        let pitch = count > 1 ? (block.lines[count - 1].midY - block.lines[0].midY) / CGFloat(count - 1) : 0
+        // Better a small word in a tag than half of one.
+        let highlight = block.pieces.lazy.compactMap { piece -> TextStyle.Highlight? in
+            if case .words(_, let style, _) = piece.content { return style.highlight }
+            return nil
+        }.first
+        let steps: [(CGFloat, CGFloat)] = [(1, 0), (1, -0.015), (0.96, -0.015), (0.92, -0.02), (0.88, -0.02), (0.84, -0.02), (0.8, -0.02), (0.76, -0.02), (0.7, -0.02)] + (isBoxed || highlight != nil || count == 1 && text.count < 8 ? [(0.62, -0.03), (0.55, -0.03), (0.48, -0.03)] : [])
+        var best = layout(1, 0, last: false)
+        for (i, step) in steps.enumerated() where !best.fits && i > 0 { best = layout(step.0, step.1, last: i == steps.count - 1) }
+
         var pixels = erased
         let w = width, h = height
         return pixels.withUnsafeMutableBytes { p -> CGImage? in
@@ -186,22 +371,73 @@ final class TextPatch: @unchecked Sendable {
                                     space: colorSpace,
                                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
             else { return nil }
-            for (i, line) in lines.enumerated() {
+            c.setShouldSmoothFonts(true)
+            // A smaller tag still starts where the original did.
+            let shift = (highlight?.left ?? 0) * (1 - best.scale)
+            for (i, line) in best.lines.enumerated() {
                 let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+                let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
                 let start: CGFloat
                 switch anchor {
-                case .left: start = inkLeft - ink.minX * narrow
-                case .centre: start = middle - ink.midX * narrow
-                case .right: start = inkRight - ink.maxX * narrow
+                case .left: start = -shift + inkLeft + (i == 0 ? indent : 0) - (ink.isNull || ink.minX > font.size ? 0 : ink.minX)
+                case .centre: start = middle - advance / 2
+                // Beside another text it only grows to the left when it has to.
+                case .right: start = isBeside && advance < inkRight - inkLeft ? inkLeft : inkRight - advance
                 }
-                c.saveGState()
-                c.translateBy(x: start, y: CGFloat(h) - (baseline + CGFloat(i) * pitch).rounded())
-                c.scaleBy(x: narrow, y: 1)
-                c.textPosition = .zero
+                // Smaller text is centred where the original line was, not left hanging at its foot.
+                let lift = best.lines.count == count ? font.size * (1 - best.scale) * 0.36 : 0
+                let base = CGFloat(h) - (baseline - lift + CGFloat(i) * best.pitch).rounded()
+                drawHighlights(line, c, start, base, best.scale)
+                c.textPosition = CGPoint(x: start, y: base)
                 CTLineDraw(line, c)
-                c.restoreGState()
+                drawPictures(line, c, start, base, best.scale)
             }
             return c.makeImage()
+        }
+    }
+
+    private func drawHighlights(_ line: CTLine, _ c: CGContext, _ start: CGFloat, _ base: CGFloat, _ scale: CGFloat) {
+        var open: (box: HighlightBox, from: CGFloat, to: CGFloat)?
+        func close() {
+            guard let (box, from, to) = open else { return }
+            let h = box.value, height = h.rect.height * scale
+            let baselineInBox = baseline + originalY - block.lines[0].minY + h.top  // from its top edge
+            let pad = box.isTag ? (h.left * scale, h.right * scale) : (min(h.left, 3 * scale + h.radius / 2), min(h.right, 3 * scale + h.radius / 2))
+            var r = CGRect(x: from - pad.0, y: (base + baselineInBox * scale - height).rounded(),
+                           width: to - from + pad.0 + pad.1, height: height.rounded())
+            if box.isTag, block.lines.count == 1 { // its height stays, however small the words get
+                r.origin.y = CGFloat(self.height) - (h.rect.maxY - originalY)
+                r.size.height = h.rect.height
+            }
+            c.setFillColor(box.color)
+            c.addPath(CGPath(roundedRect: r, cornerWidth: min(h.radius, r.width / 2, r.height / 2), cornerHeight: min(h.radius, r.width / 2, r.height / 2), transform: nil))
+            c.fillPath()
+            open = nil
+        }
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            let box = (CTRunGetAttributes(run) as NSDictionary)[Self.highlightKey] as? HighlightBox
+            var at = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &at)
+            let from = start + at.x, to = from + CGFloat(CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil))
+            if let box, let now = open, now.box === box { open = (box, now.from, to); continue }
+            close()
+            if let box { open = (box, from, to) }
+        }
+        close()
+    }
+
+    private func drawPictures(_ line: CTLine, _ c: CGContext, _ start: CGFloat, _ base: CGFloat, _ scale: CGFloat) {
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            guard let index = (CTRunGetAttributes(run) as NSDictionary)[Self.pictureKey] as? Int, let image = pictures[index],
+                  case .picture(let rect) = block.pieces[index].content else { continue }
+            var at = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &at)
+            let width = CGFloat(CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil))
+            let own = block.lines.min { abs($0.midY - rect.midY) < abs($1.midY - rect.midY) }!
+            let foot = rect.maxY - (own.minY + baseline + originalY - block.lines[0].minY)
+            // Whole pixels, and only ever scaled evenly, so it stays as sharp as it was.
+            c.draw(image, in: CGRect(x: (start + at.x + width - rect.width * scale).rounded(), y: (base - foot * scale).rounded(),
+                                     width: (rect.width * scale).rounded(), height: (rect.height * scale).rounded()))
         }
     }
 
@@ -215,5 +451,47 @@ final class TextPatch: @unchecked Sendable {
         missedFrames = f.visible != 0 ? 0 : missedFrames + 1
     }
 
+    /// Only the original text, without the spare room around it.
+    var textRect: CGRect { block.rect.offsetBy(dx: 0, dy: CGFloat(y) - originalY) }
     var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+/// Finds where part of a sentence ended up in its translation.
+enum SpanFinder {
+    static func find(_ part: String, in whole: String, avoiding taken: [NSRange]) -> NSRange? {
+        let text = whole as NSString
+        let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters).subtracting(CharacterSet(charactersIn: "@#")))
+        guard !trimmed.isEmpty else { return nil }
+        func isFree(_ r: NSRange) -> Bool { !taken.contains { NSIntersectionRange($0, r).length > 0 } }
+        let exact = text.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive])
+        if exact.location != NSNotFound, isFree(exact) { return exact }
+
+        // Translated alone it often comes out slightly different: take the words most like it.
+        func stem(_ s: String) -> String { String(s.lowercased().prefix(5)) }
+        var words: [(NSRange, String)] = []
+        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byWords) { word, range, _, _ in
+            if let word { words.append((range, stem(word))) }
+        }
+        var wanted: [String] = []
+        (trimmed as NSString).enumerateSubstrings(in: NSRange(location: 0, length: (trimmed as NSString).length), options: .byWords) { word, _, _, _ in
+            if let word { wanted.append(stem(word)) }
+        }
+        guard !wanted.isEmpty, !words.isEmpty else { return nil }
+        let small: Set = ["the", "a", "an", "to", "of", "in", "is", "it", "and", "not", "be", "for"]
+        func value(_ s: String) -> Double { small.contains(s) ? 0.3 : 1 }
+        let need = wanted.map(value).reduce(0, +)
+        var best: (Double, NSRange)?
+        for from in words.indices {
+            for to in from..<min(words.count, from + wanted.count + 2) {
+                var left = wanted, hit = 0.0, size = 0.0
+                for (_, word) in words[from...to] {
+                    size += value(word)
+                    if let i = left.firstIndex(of: word) { left.remove(at: i); hit += value(word) }
+                }
+                let score = 2 * hit / (need + size), range = NSUnionRange(words[from].0, words[to].0)
+                if score > (best?.0 ?? 0.55), isFree(range) { best = (score, range) }
+            }
+        }
+        return best?.1
+    }
 }

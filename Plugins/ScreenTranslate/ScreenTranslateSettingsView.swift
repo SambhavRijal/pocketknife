@@ -63,7 +63,7 @@ struct ScreenTranslateSettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 if settings.mode == .live {
-                    LabeledContent("Look for new text every") {
+                    LabeledContent("Check moving pictures every") {
                         HStack {
                             Slider(value: $settings.liveInterval, in: 0.1...2, step: 0.1)
                                 .frame(width: 180)
@@ -106,6 +106,8 @@ struct ScreenTranslateSettingsView: View {
 private struct LanguagePacksSection: View {
     let target: String
     @State private var statuses: [String: TranslationEngine.Availability] = [:]
+    /// The fast model on its own, where macOS has a choice of two.
+    @State private var fast: [String: TranslationEngine.Availability] = [:]
     @State private var refresh = 0
 
     private var sources: [ScreenTranslateSettings.Language] {
@@ -117,6 +119,15 @@ private struct LanguagePacksSection: View {
             ForEach(sources) { language in
                 LabeledContent(language.name) {
                     switch statuses[language.id] {
+                    case .installed where fast[language.id] == .needsDownload:
+                        HStack(spacing: 8) {
+                            Text("Ready, but slow").foregroundStyle(.secondary)
+                            LanguageDownloadButton(source: language.id, target: target, fast: true) {
+                                ScreenTranslator.shared.languagesChanged()
+                                refresh += 1
+                            }
+                            .help("Download Apple's fast model for this language, about 15 times quicker")
+                        }
                     case .installed:
                         Label("Ready", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
@@ -136,13 +147,15 @@ private struct LanguagePacksSection: View {
         } header: {
             Text("Offline languages into \(ScreenTranslateSettings.name(of: target))")
         } footer: {
-            Text("Text in a language that isn't downloaded is left as it is. You can also manage these in System Settings ▸ General ▸ Language & Region ▸ Translation Languages.")
+            Text("Download a language's fast model to have it translated instantly. Text in a language that isn't downloaded is left as it is. You can also manage these in System Settings ▸ General ▸ Language & Region ▸ Translation Languages.")
         }
         .task(id: "\(target)-\(refresh)") {
-            var result: [String: TranslationEngine.Availability] = [:]
+            var result: [String: TranslationEngine.Availability] = [:], quick: [String: TranslationEngine.Availability] = [:]
             for language in sources {
                 result[language.id] = await TranslationEngine.shared.availability(from: language.id, to: target)
+                quick[language.id] = await TranslationEngine.shared.fastAvailability(from: language.id, to: target)
             }
+            fast = quick
             statuses = result
         }
     }

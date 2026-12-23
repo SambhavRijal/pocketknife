@@ -28,7 +28,7 @@ final class ScreenTranslateSettings {
     /// "auto", or a language to read the screen as when automatic detection guesses wrong.
     var sourceLanguage: String { didSet { save(sourceLanguage, "source"); ScreenTranslator.shared.restart() } }
     var mode: Mode { didSet { save(mode.rawValue, "mode") } }
-    /// Seconds to wait between looks for new text in Live mode. Scrolling doesn't wait for it.
+    /// Seconds between looks at a picture that never holds still, like a video. New text on a page never waits.
     var liveInterval: Double { didSet { save(liveInterval, "lookInterval") } }
     /// Draw the translation in the colours of the text it covers, instead of a dark label.
     var matchColors: Bool { didSet { save(matchColors, "matchColors"); ScreenTranslator.shared.restart() } }

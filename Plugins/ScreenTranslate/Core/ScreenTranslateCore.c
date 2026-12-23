@@ -173,14 +173,31 @@ static int column_flat(const uint8_t *l, int w, int x, int y0, int y1, int ref) 
     return 1;
 }
 
+/* Two shades that hardly differ, like a white card on a pale page, still have an edge. */
+static int column_is(const uint8_t *l, int w, int x, int y0, int y1, int ref) {
+    if (!column_flat(l, w, x, y0, y1, ref)) return 0;
+    int sum = 0;
+    for (int y = y0; y < y1; y++) sum += l[(size_t)y*w + x];
+    return abs(sum - ref * (y1 - y0)) <= 4 * (y1 - y0);
+}
+
 void lt_free_space(const uint8_t *l, int w, int h, int x, int y, int rw, int rh,
                    int limit, int *left, int *right) {
     int y0 = y < 0 ? 0 : y, y1 = y + rh > h ? h : y + rh;
     *left = *right = 0;
     if (y0 >= y1 || x < 1 || x + rw >= w) return;
     int refL = l[(size_t)y0*w + x - 1], refR = l[(size_t)y0*w + x + rw];
-    while (*left < limit && x - 1 - *left >= 0 && column_flat(l, w, x-1-*left, y0, y1, refL)) ++*left;
-    while (*right < limit && x + rw + *right < w && column_flat(l, w, x+rw+*right, y0, y1, refR)) ++*right;
+    while (*left < limit && x - 1 - *left >= 0 && column_is(l, w, x-1-*left, y0, y1, refL)) ++*left;
+    while (*right < limit && x + rw + *right < w && column_is(l, w, x+rw+*right, y0, y1, refR)) ++*right;
+}
+
+int lt_is_border(const uint8_t *l, int w, int x, int y0, int y1, int ref) {
+    for (int i = 0; i < 5; i++) {
+        if (x + i < 0 || x + i >= w) return 1;
+        if (column_flat(l, w, x + i, y0, y1, ref)) return i > 0;
+        if (!column_flat(l, w, x + i, y0, y1, l[(size_t)y0*w + x + i])) return 0;
+    }
+    return 0;
 }
 
 static int row_flat(const uint8_t *l, int w, int y, int x0, int x1) {
@@ -200,50 +217,184 @@ void lt_free_rows(const uint8_t *l, int w, int h, int x, int y, int rw, int rh,
            && abs((int)l[(size_t)(y+rh+*below)*w+x0] - l[(size_t)(y+rh-1)*w+x0]) <= 10) ++*below;
 }
 
-static int cmp8(const void *a, const void *b) { return *(const uint8_t*)a - *(const uint8_t*)b; }
+/* ---- Colours of small areas ---- */
 
-LTColors lt_erase(const uint8_t *s, int stride, int x, int y, int rw, int rh, uint8_t *o) {
-    LTColors c = {255,255,255,0,0,0};
-    int e = rw < 8 ? 1 : 3;
-    /* Each row is rebuilt from the median of its own edge pixels, so vertical
-       and horizontal gradients both survive. */
-    for (int r = 0; r < rh; r++) {
-        const uint8_t *p = s + (size_t)(y + r) * stride + (size_t)x * 4;
-        uint8_t L[4], R[4], tmp[3];
-        for (int ch = 0; ch < 3; ch++) {
-            for (int i = 0; i < e; i++) tmp[i] = p[i*4+ch];
-            qsort(tmp, e, 1, cmp8); L[ch] = tmp[e/2];
-            for (int i = 0; i < e; i++) tmp[i] = p[(rw-1-i)*4+ch];
-            qsort(tmp, e, 1, cmp8); R[ch] = tmp[e/2];
+static int dist3(const uint8_t *p, const uint8_t *q) {
+    return abs(p[0]-q[0]) + abs(p[1]-q[1]) + abs(p[2]-q[2]);
+}
+
+LTCell lt_cell(const uint8_t *s, int stride, int x, int y, int w, int h, const uint8_t *base, int rows) {
+    LTCell c; memset(&c, 0, sizeof c);
+    if (w < 1 || h < 1) return c;
+    c.area = w * h;
+    uint16_t hist[4096]; memset(hist, 0, sizeof hist);
+    #define AT(r,i) (s + (size_t)(y+(r))*stride + (size_t)(x+(i))*4)
+    #define BIN(p) (((p)[0]>>4)<<8 | ((p)[1]>>4)<<4 | (p)[2]>>4)
+    int top = 0;
+    for (int r = 0; r < h; r++) for (int i = 0; i < w; i++) {
+        int b = BIN(AT(r,i));
+        if (hist[b] < 65535 && ++hist[b] > hist[top]) top = b;
+    }
+    long sum[3] = {0,0,0}, n = 0;
+    for (int r = 0; r < h; r++) for (int i = 0; i < w; i++) {
+        const uint8_t *p = AT(r,i);
+        if (BIN(p) == top) { for (int k = 0; k < 3; k++) sum[k] += p[k]; n++; }
+    }
+    for (int k = 0; k < 3; k++) c.bg[k] = (uint8_t)((sum[k] + n/2) / n);
+    /* Heavy letters can fill most of their cell, and look like a highlight. But a highlight also
+       has a row of nothing but its colour that runs on beside the cell, and letters never do. */
+    if (base && dist3(c.bg, base) > 20) {
+        int plain = 0, more = w/2, wide = stride/4;
+        /* Its letters can fill all of the line's rows, so also look just above and below. */
+        for (int r = y >= h/3 ? -(h/3) : 0; r < h + h/3 && y + r < rows && !plain; r++) {
+            int from = 0, to = w;
+            for (int i = 0; i < w; i++) if (dist3(AT(r,i), c.bg) > 24) { from = 1; break; }
+            if (from) continue;
+            while (from > -more && x + from > 0 && dist3(AT(r,from-1), c.bg) <= 24) from--;
+            while (to < w + more && x + to < wide && dist3(AT(r,to), c.bg) <= 24) to++;
+            plain = (from <= -2 && to >= w + 2 && to - from >= w + more) || from <= -more || to >= w + more;
         }
-        uint8_t *q = o + (size_t)r * rw * 4;
-        for (int i = 0; i < rw; i++) {
-            for (int ch = 0; ch < 3; ch++)
-                q[i*4+ch] = (uint8_t)((L[ch]*(rw-1-i) + R[ch]*i + (rw-1)/2) / (rw > 1 ? rw-1 : 1));
-            q[i*4+3] = 255;
+        if (!plain) memcpy(c.bg, base, 3);
+    }
+    /* The other way round: bold letters on a small tag can cover more of it than is left. Its own
+       colour still shows as whole rows above and below them. */
+    else if (base) {
+        uint8_t found[2][3]; int has[2] = {0, 0};
+        for (int side = 0; side < 2; side++) for (int k = 0; k <= h/3 + h/8 && !has[side]; k++) {
+            int r = side ? h + h/3 - k : k - h/3, to = 0, from = 0, wide = stride/4;
+            if (y + r < 0 || y + r >= rows) continue;
+            const uint8_t *q = AT(r, w/2);
+            if (dist3(q, base) <= 40) continue;
+            while (to < w && dist3(AT(r,to), q) <= 24) to++;
+            if (to < w) continue;
+            while (to < w + w/2 && x + to < wide && dist3(AT(r,to), q) <= 24) to++;
+            while (from > -(w/2) && x + from > 0 && dist3(AT(r,from-1), q) <= 24) from--;
+            if (to - from < w + w/2) continue;
+            memcpy(found[side], q, 3); has[side] = 1;
+        }
+        if (has[0] && has[1] && dist3(found[0], found[1]) <= 24) memcpy(c.bg, found[0], 3);
+    }
+    int far[766] = {0}, cut = 765, acc = 0;
+    for (int r = 0; r < h; r++) for (int i = 0; i < w; i++) {
+        int d = dist3(AT(r,i), c.bg);
+        if (d > 60) { far[d]++; c.ink++; }
+    }
+    memcpy(c.fg, c.bg, 3);
+    if (!c.ink) return c;
+    /* The strongest twentieth: thin strokes are blended with the background everywhere else. */
+    int want = c.ink / 20 < 3 ? 3 : c.ink / 20;
+    for (; cut > 60; cut--) { acc += far[cut]; if (acc >= want) break; }
+    sum[0] = sum[1] = sum[2] = n = 0;
+    for (int r = 0; r < h; r++) for (int i = 0; i < w; i++) {
+        const uint8_t *p = AT(r,i);
+        if (dist3(p, c.bg) >= cut) { for (int k = 0; k < 3; k++) sum[k] += p[k]; n++; }
+    }
+    if (n) for (int k = 0; k < 3; k++) c.fg[k] = (uint8_t)((sum[k] + n/2) / n);
+    /* Letters only hold blends of two colours. Anything else is a picture. */
+    float v[3], vv = 0; int odd = 0;
+    for (int k = 0; k < 3; k++) { v[k] = (float)c.fg[k] - c.bg[k]; vv += v[k]*v[k]; }
+    for (int r = 0; r < h && vv > 0; r++) for (int i = 0; i < w; i++) {
+        const uint8_t *p = AT(r,i);
+        if (dist3(p, c.bg) <= 60) continue;
+        float t = 0, off = 0;
+        for (int k = 0; k < 3; k++) t += ((float)p[k] - c.bg[k]) * v[k];
+        t /= vv; if (t < 0) t = 0; if (t > 1) t = 1;
+        for (int k = 0; k < 3; k++) { float e = (float)p[k] - c.bg[k] - t*v[k]; off += e < 0 ? -e : e; }
+        odd += off > 60;
+    }
+    c.odd = (float)odd / c.ink;
+    /* How much of it is solid far beyond the width of a letter's stroke. */
+    int side = h * 32 / 100 < 6 ? 6 : h * 32 / 100, solid = 0, half = dist3(c.fg, c.bg) * 55 / 100;
+    int *deep = calloc((size_t)w, sizeof(int));
+    if (deep) for (int r = 0; r < h; r++) {
+        int across = 0;
+        for (int i = 0; i < w; i++) {
+            across = dist3(AT(r,i), c.bg) > half ? across + 1 : 0;
+            deep[i] = across >= side ? deep[i] + 1 : 0;
+            solid += deep[i] >= side;
         }
     }
-    /* Text colour: average of the pixels furthest from that background. */
-    int hist[766] = {0}, total = 0, cut = 765;
-    #define DIST(r,i) (abs(s[(size_t)(y+(r))*stride+(size_t)(x+(i))*4]-o[((size_t)(r)*rw+(i))*4]) \
-        + abs(s[(size_t)(y+(r))*stride+(size_t)(x+(i))*4+1]-o[((size_t)(r)*rw+(i))*4+1]) \
-        + abs(s[(size_t)(y+(r))*stride+(size_t)(x+(i))*4+2]-o[((size_t)(r)*rw+(i))*4+2]))
-    for (int r = 0; r < rh; r++) for (int i = 0; i < rw; i++) {
-        int d = DIST(r,i); if (d > 60) { hist[d]++; total++; }
-    }
-    long fg[3] = {0,0,0}, bg[3] = {0,0,0}, n = 0;
-    for (int acc = 0; cut > 60; cut--) { acc += hist[cut]; if (acc * 5 >= total) break; }
-    for (int r = 0; r < rh; r++) for (int i = 0; i < rw; i++) {
-        const uint8_t *q = o + ((size_t)r*rw+i)*4;
-        for (int ch = 0; ch < 3; ch++) bg[ch] += q[ch];
-        if (total && DIST(r,i) >= cut) {
-            const uint8_t *p = s + (size_t)(y+r)*stride + (size_t)(x+i)*4;
-            for (int ch = 0; ch < 3; ch++) fg[ch] += p[ch];
-            n++;
-        }
-    }
-    long area = (long)rw * rh;
-    if (area) { c.bgB = bg[0]/area; c.bgG = bg[1]/area; c.bgR = bg[2]/area; }
-    if (n) { c.fgB = fg[0]/n; c.fgG = fg[1]/n; c.fgR = fg[2]/n; }
+    free(deep);
+    c.solid = (float)solid / c.area;
+    #undef AT
+    #undef BIN
     return c;
+}
+
+int lt_column_is(const uint8_t *s, int stride, int x, int y0, int y1, const uint8_t *color, int reach) {
+    for (int y = y0; y < y1; y++)
+        if (dist3(s + (size_t)y*stride + (size_t)x*4, color) > reach) return 0;
+    return 1;
+}
+
+int lt_row_share(const uint8_t *s, int stride, int y, int x0, int x1, const uint8_t *color, int reach) {
+    int n = 0;
+    for (int x = x0; x < x1; x++) n += dist3(s + (size_t)y*stride + (size_t)x*4, color) <= reach;
+    return x1 > x0 ? n * 100 / (x1 - x0) : 0;
+}
+
+int lt_bounds(const uint8_t *s, int stride, int x0, int y0, int x1, int y1, const uint8_t *bg, int *out) {
+    int l = x1, r = -1, t = y1, b = -1;
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++)
+        if (dist3(s + (size_t)y*stride + (size_t)x*4, bg) > 24) {
+            if (x < l) l = x;
+            if (x > r) r = x;
+            if (y < t) t = y;
+            if (y > b) b = y;
+        }
+    out[0] = l; out[1] = t; out[2] = r + 1; out[3] = b + 1;
+    return r >= 0;
+}
+
+/* ---- Taking text out ---- */
+
+void lt_mark(const uint8_t *s, int stride, int px, int py, int pw, int ph,
+             int x0, int y0, int x1, int y1, const uint8_t *bg, uint8_t *mask) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > pw) x1 = pw;
+    if (y1 > ph) y1 = ph;
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+        if (bg && dist3(s + (size_t)(py+y)*stride + (size_t)(px+x)*4, bg) <= 24) continue;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -2; dx <= 2; dx++) {
+            int nx = x + dx, ny = y + dy;
+            if (nx >= 0 && ny >= 0 && nx < pw && ny < ph) mask[(size_t)ny*pw+nx] = 1;
+        }
+    }
+}
+
+void lt_fill(const uint8_t *s, int stride, int px, int py, int pw, int ph,
+             const uint8_t *mask, const uint8_t *bg, uint8_t *o) {
+    memset(o, 0, (size_t)pw * ph * 4);
+    for (int y = 0; y < ph; y++) {
+        const uint8_t *row = s + (size_t)(py+y)*stride + (size_t)px*4, *m = mask + (size_t)y*pw;
+        uint8_t *q = o + (size_t)y*pw*4;
+        for (int x = 0; x < pw; ) {
+            if (!m[x]) { x++; continue; }
+            int a = x;
+            while (x < pw && m[x]) x++;
+            const uint8_t *L = a > 0 ? row + (a-1)*4 : 0, *R = x < pw ? row + x*4 : 0;
+            if (!L) L = R ? R : bg;
+            if (!R) R = L;
+            /* On a plain background both ends are that background; keep it exact. */
+            if (dist3(L, bg) <= 24 && dist3(R, bg) > 24) R = L;
+            else if (dist3(R, bg) <= 24 && dist3(L, bg) > 24) L = R;
+            int n = x - a + 1;
+            for (int i = a; i < x; i++) {
+                int t = i - a + 1;
+                for (int k = 0; k < 3; k++) q[i*4+k] = (uint8_t)((L[k]*(n-t) + R[k]*t + n/2) / n);
+                q[i*4+3] = 255;
+            }
+        }
+    }
+}
+
+double lt_likeness(const uint8_t *a, const uint8_t *b, int n, double *massA, double *massB) {
+    double dot = 0, aa = 0, bb = 0, sa = 0, sb = 0;
+    for (int i = 0; i < n; i++) {
+        double p = a[i], q = b[i];
+        dot += p*q; aa += p*p; bb += q*q; sa += p; sb += q;
+    }
+    *massA = sa; *massB = sb;
+    return aa > 0 && bb > 0 ? dot * dot / (aa * bb) : 0;
 }

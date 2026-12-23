@@ -10,7 +10,10 @@
 typedef struct { int32_t dy; int32_t votes; } LTShift;
 typedef struct { int32_t first, last; float score; } LTMatch; /* rows [first,last) */
 typedef struct { int32_t dy, visible, first, last, stale; } LTFollow;
-typedef struct { uint8_t bgR, bgG, bgB, fgR, fgG, fgB; } LTColors;
+/* Colours are B, G, R. ink: pixels that aren't background. odd: the share of them that is no
+   blend of the two colours, which is what sets an emoji apart from a letter.
+   solid: the share that is filled in more widely than any letter's stroke. */
+typedef struct { uint8_t bg[3], fg[3]; int ink, area; float odd, solid; } LTCell;
 
 /* BGRA -> 8-bit luma, tightly packed (w*h). */
 void lt_luma(const uint8_t *bgra, int stride, int w, int h, uint8_t *out);
@@ -40,11 +43,36 @@ LTMatch lt_match(const uint8_t *patch, int pw, int ph, uint8_t bg, uint8_t fg,
 void lt_free_space(const uint8_t *luma, int w, int h, int x, int y, int rw, int rh,
                    int limit, int *left, int *right);
 
+/* Is what starts at column x only a thin line (or the edge of the screen), not text? */
+int lt_is_border(const uint8_t *luma, int w, int x, int y0, int y1, int ref);
+
 /* Empty rows above and below a rect, up to limit. */
 void lt_free_rows(const uint8_t *luma, int w, int h, int x, int y, int rw, int rh,
                   int limit, int *above, int *below);
 
-/* Paints the text out of a rect, keeping its background (solid or gradient).
-   out: tightly packed opaque BGRA, rw*rh. */
-LTColors lt_erase(const uint8_t *bgra, int stride, int x, int y, int rw, int rh, uint8_t *out);
+/* Background, text colour and "is this a picture?" for a small area. base: the background of the
+   line it is in, or NULL. */
+LTCell lt_cell(const uint8_t *bgra, int stride, int x, int y, int w, int h, const uint8_t *base, int rows);
+
+/* Is column x within reach of one colour, for rows [y0,y1)? */
+int lt_column_is(const uint8_t *bgra, int stride, int x, int y0, int y1, const uint8_t *color, int reach);
+
+/* Percent of row y, in [x0,x1), within reach of one colour. */
+int lt_row_share(const uint8_t *bgra, int stride, int y, int x0, int x1, const uint8_t *color, int reach);
+
+/* Tight box (left, top, right, bottom) around everything that isn't bg. 0 when there is nothing. */
+int lt_bounds(const uint8_t *bgra, int stride, int x0, int y0, int x1, int y1, const uint8_t *bg, int *out);
+
+/* Marks what has to go inside a patch at (px,py): everything in [x0,x1)x[y0,y1) (patch
+   coordinates) that isn't bg, or all of it when bg is NULL. */
+void lt_mark(const uint8_t *bgra, int stride, int px, int py, int pw, int ph,
+             int x0, int y0, int x1, int y1, const uint8_t *bg, uint8_t *mask);
+
+/* Paints the marked pixels over with what is beside them. Everything else stays transparent,
+   so a patch never covers its neighbours. out: premultiplied BGRA, pw*ph. */
+void lt_fill(const uint8_t *bgra, int stride, int px, int py, int pw, int ph,
+             const uint8_t *mask, const uint8_t *bg, uint8_t *out);
+
+/* How alike two ink maps are (0...1), and how much ink each holds. */
+double lt_likeness(const uint8_t *a, const uint8_t *b, int n, double *massA, double *massB);
 #endif

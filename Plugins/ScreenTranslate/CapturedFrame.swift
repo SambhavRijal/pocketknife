@@ -52,12 +52,45 @@ final class CapturedFrame {
         }
     }
 
-    func cgImage() -> CGImage? {
-        guard let provider = CGDataProvider(data: Data(bgra) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+    /// A part of the picture, in whole pixels.
+    func cgImage(_ area: CGRect) -> CGImage? {
+        let x = Int(area.minX), y = Int(area.minY), w = Int(area.width), h = Int(area.height)
+        guard x >= 0, y >= 0, w > 0, h > 0, x + w <= width, y + h <= height else { return nil }
+        var data = Data(capacity: w * h * 4)
+        bgra.withUnsafeBufferPointer { p in
+            for row in y..<y + h { data.append(p.baseAddress! + (row * width + x) * 4, count: w * 4) }
+        }
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
                        space: colorSpace,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    /// The hashes of the rows behind an area.
+    func rowHashes(x: Int, y: Int, width w: Int, height h: Int) -> [UInt64] {
+        let n = Int(LT_STRIPS), strip = max(1, width / n)
+        let columns = min(n - 1, max(0, x / strip))...min(n - 1, max(0, (x + w - 1) / strip))
+        return (max(0, y)..<min(height, y + h)).flatMap { row in columns.map { hashes[row * n + $0] } }
+    }
+
+    /// An area as 0 (background) to 255 (text).
+    func ink(x: Int, y: Int, width w: Int, height h: Int, background: PixelColor, color: PixelColor) -> [UInt8] {
+        let bg = Int(background.luma), fg = Int(color.luma), span = fg == bg ? 1 : fg - bg
+        var ink = [UInt8](repeating: 0, count: max(0, w * h))
+        luma.withUnsafeBufferPointer { luma in
+            for row in 0..<h { for col in 0..<w {
+                ink[row * w + col] = UInt8(max(0, min(255, (Int(luma[(row + y) * width + col + x]) - bg) * 255 / span)))
+            } }
+        }
+        return ink
+    }
+
+    /// Nothing but background in this column.
+    func isEmpty(column x: Int, _ y0: Int, _ y1: Int) -> Bool {
+        guard x > 0, x < width else { return true }
+        let first = Int(luma[y0 * width + x])
+        return (y0..<y1).allSatisfy { abs(Int(luma[$0 * width + x]) - first) < 10 }
     }
 
     static func shifts(from a: CapturedFrame, to b: CapturedFrame) -> [LTShift] {

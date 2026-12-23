@@ -20,5 +20,5 @@
     "Skips text that's already in your language",
     "Fully on-device and offline"
   ],
-  "whatsNew": "Translations now look like part of the app.\n\n- They scroll with the page instead of floating above it\n- They keep the original's position, size, alignment, font and colours\n- Text slides under fixed headers the way the original does\n- Short labels and buttons are recognised more often\n- The control bar hides itself; hold ⌥ to bring it back"
+  "whatsNew": "Translations now appear almost instantly, and look like the page was written in your language.\n\n- The first text is translated in well under a second, and new text while you scroll\n- Emoji stay exactly as they are\n- Coloured words, highlights and tags keep their look\n- Font weight and size match the original, without overlaps\n- Lines with an emoji or small labels are no longer skipped\n\nFor full speed, download your language's fast model once in Settings ▸ Screen Translate ▸ Languages (macOS 26.4 or later)."
 }

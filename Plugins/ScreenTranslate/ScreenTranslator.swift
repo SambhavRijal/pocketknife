@@ -31,10 +31,9 @@ final class ScreenTranslator {
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
-    /// "source|target|text" → translation, so Live mode only translates what's new.
-    @ObservationIgnored private var cache: [String: String] = [:]
     @ObservationIgnored private var availability: [String: Bool] = [:]
     @ObservationIgnored private var warnedAbout: Set<String> = []
+    @ObservationIgnored private var suggested: Set<String> = []
 
     private let settings = ScreenTranslateSettings.shared
 
@@ -62,7 +61,8 @@ final class ScreenTranslator {
         translatedCount = 0
         sourceNames = []
         warnedAbout = []
-        if cache.count > 4000 { cache.removeAll() }
+        TranslationDesk.shared.trim()
+        warmUp()
         TranslateMenuBarItem.shared.refresh()
         installPeekMonitors()
         showPill()
@@ -95,6 +95,7 @@ final class ScreenTranslator {
         pillTimer?.cancel()
         pillTimer = nil
         removeMonitors()
+        if #available(macOS 15.0, *) { TranslationDesk.shared.cancelAll() }
         for display in displays.values { display.stop() }
         displays.removeAll()
         statuses.removeAll()
@@ -151,8 +152,8 @@ final class ScreenTranslator {
                 guard let display = content.displays.first(where: { $0.displayID == id }), let overlay = overlays[id] else { continue }
                 // Captured in the display's own colours, so nothing shifts when the overlay appears.
                 let space = CGColorSpace(name: screen.canRepresent(.p3) ? CGColorSpace.displayP3 : CGColorSpace.sRGB)!
-                let translator = DisplayTranslator(options: options, colorSpace: space) { blocks in
-                    await ScreenTranslator.shared.translate(blocks)
+                let translator = DisplayTranslator(options: options, colorSpace: space) { texts, language, deliver in
+                    ScreenTranslator.shared.translate(texts, from: language, deliver: deliver)
                 }
                 translator.present = { [weak overlay, weak translator] frame, placements in
                     Task { @MainActor in
@@ -206,31 +207,37 @@ final class ScreenTranslator {
 
     // MARK: Translating
 
-    /// Answers one display's batch. A nil answer leaves the text alone; a missing one is asked
-    /// for again on the next read.
-    private func translate(_ blocks: [ScreenTextBlock]) async -> [String: String?] {
-        guard #available(macOS 15.0, *) else { return [:] }
+    /// Loads the models before they are needed, so the first click is as quick as the next.
+    func warmUp() {
+        guard #available(macOS 15.0, *) else { return }
+        let source = settings.sourceLanguage, target = settings.targetLanguage
+        Task { await TranslationEngine.shared.warmUp(from: source, to: target) }
+        DispatchQueue.global(qos: .userInitiated).async { ScreenReader.warmUp(sourceLanguage: source) }
+    }
+
+    /// Answers one display. Each text is delivered as soon as it's translated.
+    private func translate(_ texts: [String], from language: String, deliver: @escaping @Sendable ([String: String?]) -> Void) {
+        guard #available(macOS 15.0, *) else { return }
         let target = settings.targetLanguage
-        var answers: [String: String?] = [:]
-        var missing: [String] = []
-        for (language, group) in Dictionary(grouping: blocks, by: { $0.language ?? "" }) where !language.isEmpty {
-            let texts = Array(Set(group.map(\.text)))
+        Task {
             guard await isInstalled(language, target) else {
-                missing.append(language)
-                for text in texts { answers.updateValue(nil, forKey: text) }
-                continue
+                warn(about: [language])
+                deliver(Dictionary(uniqueKeysWithValues: texts.map { ($0, nil) }))
+                return
             }
-            let new = texts.filter { cache[key(language, target, $0)] == nil }
-            if !new.isEmpty, let translated = try? await TranslationEngine.shared.translate(new, from: language, to: target) {
-                for (source, result) in zip(new, translated) { cache[key(language, target, source)] = result }
-            }
-            for text in texts {
-                guard let result = cache[key(language, target, text)]?.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
-                answers.updateValue(result.isEmpty || result == text ? nil : result, forKey: text)
-            }
+            guard isActive else { return }
+            if !TranslationEngine.shared.isFast(from: language, to: target) { await suggestFast(language, target) }
+            TranslationDesk.shared.translate(texts, from: language, to: target) { deliver($0) }
         }
-        warn(about: missing)
-        return answers
+    }
+
+    /// Without the fast model every text takes a quarter of a second. Said once per language.
+    @available(macOS 15.0, *)
+    private func suggestFast(_ language: String, _ target: String) async {
+        guard suggested.insert(language).inserted, await TranslationEngine.shared.fastAvailability(from: language, to: target) == .needsDownload else { return }
+        Toast.shared.show("Make \(ScreenTranslateSettings.name(of: language)) instant",
+                          message: "Download its fast model once in Settings ▸ Screen Translate ▸ Languages. Until then translations come in one by one.",
+                          symbol: "bolt.fill", duration: 5)
     }
 
     private func warn(about missing: [String]) {
@@ -241,10 +248,6 @@ final class ScreenTranslator {
         Toast.shared.show("Download \(names) to translate it",
                           message: "Settings ▸ Screen Translate ▸ Languages. Translation runs on your Mac, so each language is downloaded once.",
                           symbol: "arrow.down.circle.fill", duration: 4)
-    }
-
-    private func key(_ source: String, _ target: String, _ text: String) -> String {
-        "\(source)|\(target)|\(text)"
     }
 
     @available(macOS 15.0, *)

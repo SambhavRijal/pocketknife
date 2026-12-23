@@ -28,47 +28,101 @@ final class TranslationEngine {
 
     enum Availability { case installed, needsDownload, unsupported }
 
+    /// Pairs whose fast model is on this Mac. Since macOS 26.4 there are two: the default one
+    /// takes a quarter of a second for every text, the fast one a fiftieth.
+    private var fast: Set<String> = []
+    private var checked: Set<String> = []
+
+    func isFast(from source: String, to target: String) -> Bool { fast.contains("\(source)|\(target)") }
+
+    /// Can it be translated at all, with either model?
     func availability(from source: String, to target: String) async -> Availability {
-        let status = await LanguageAvailability().status(from: Locale.Language(identifier: source),
-                                                         to: Locale.Language(identifier: target))
+        await refreshFast(from: source, to: target)
+        if isFast(from: source, to: target) { return .installed }
+        return Self.simple(await LanguageAvailability().status(from: Locale.Language(identifier: source), to: Locale.Language(identifier: target)))
+    }
+
+    /// The fast model on its own. nil before macOS 26.4, where there is no choice.
+    func fastAvailability(from source: String, to target: String) async -> Availability? {
+        guard #available(macOS 26.4, *) else { return nil }
+        return Self.simple(await LanguageAvailability(preferredStrategy: .lowLatency)
+            .status(from: Locale.Language(identifier: source), to: Locale.Language(identifier: target)))
+    }
+
+    private static func simple(_ status: LanguageAvailability.Status) -> Availability {
         switch status {
-        case .installed: return .installed
-        case .supported: return .needsDownload
-        default: return .unsupported
+        case .installed: .installed
+        case .supported: .needsDownload
+        default: .unsupported
         }
+    }
+
+    private func refreshFast(from source: String, to target: String) async {
+        let pair = "\(source)|\(target)"
+        if await fastAvailability(from: source, to: target) == .installed {
+            if fast.insert(pair).inserted { sessions[pair] = nil }
+        } else if fast.remove(pair) != nil {
+            sessions[pair] = nil
+        }
+        checked.insert(pair)
+    }
+
+    /// Loads the model ahead of time; the first translation otherwise waits for it.
+    func warmUp(from source: String, to target: String) async {
+        guard source != "auto", await availability(from: source, to: target) == .installed else { return }
+        try? await translate(["1"], from: source, to: target) { _, _ in }
     }
 
     // MARK: Translating
 
-    /// Translates a batch, keeping the order. Batches run one after another.
-    func translate(_ texts: [String], from source: String, to target: String) async throws -> [String] {
-        guard !texts.isEmpty else { return [] }
+    /// Sessions are kept: making one costs more than translating a sentence.
+    private var sessions: [String: TranslationSession] = [:]
+
+    /// Translates a batch and hands over each answer as soon as it's there. One batch at a time.
+    func translate(_ texts: [String], from source: String, to target: String, each: @escaping @MainActor (Int, String) -> Void) async throws {
+        guard !texts.isEmpty else { return }
         let previous = tail
-        let job = Task { @MainActor () throws -> [String] in
+        let job = Task { @MainActor () throws in
             await previous?.value
-            return try await self.run(texts, from: source, to: target)
+            try await self.run(texts, from: source, to: target, each: each)
         }
         tail = Task { _ = try? await job.value }
-        return try await job.value
+        try await job.value
     }
 
-    private func run(_ texts: [String], from source: String, to target: String) async throws -> [String] {
+    private func run(_ texts: [String], from source: String, to target: String, each: @escaping @MainActor (Int, String) -> Void) async throws {
         let sourceLanguage = Locale.Language(identifier: source)
         let targetLanguage = Locale.Language(identifier: target)
+        let pair = "\(source)|\(target)"
+        if !checked.contains(pair) { await refreshFast(from: source, to: target) }
         let requests = texts.enumerated().map {
             TranslationSession.Request(sourceText: $0.element, clientIdentifier: String($0.offset))
         }
 
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            let session = TranslationSession(installedSource: sourceLanguage, target: targetLanguage)
-            return Self.ordered(try await session.translations(from: requests), count: texts.count, fallback: texts)
+            // macOS's translation service can stop answering, for example while another app uses it.
+            // Then a new session gets what is still missing.
+            var left = Set(texts.indices)
+            for attempt in 0..<2 {
+                let session = session(for: pair, sourceLanguage, targetLanguage)
+                do {
+                    try await collect(session, requests.enumerated().filter { left.contains($0.offset) }.map(\.element), patience: attempt == 0 ? 4 : 8) { index, answer in
+                        if left.remove(index) != nil { each(index, answer) }
+                    }
+                    return
+                } catch {
+                    sessions[pair] = nil // start afresh next time
+                    guard attempt == 0, error is EngineError, !left.isEmpty else { throw error }
+                }
+            }
+            return
         }
         #endif
 
         ensureWindow()
         let id = UUID()
-        return try await withCheckedThrowingContinuation { continuation in
+        let answers: [String] = try await withCheckedThrowingContinuation { continuation in
             host.start(.init(id: id, requests: requests, fallback: texts, continuation: continuation),
                        source: sourceLanguage, target: targetLanguage)
             Task { @MainActor [host] in
@@ -76,7 +130,58 @@ final class TranslationEngine {
                 host.fail(EngineError.timedOut, only: id)
             }
         }
+        for (index, answer) in answers.enumerated() { each(index, answer) }
     }
+
+    #if compiler(>=6.2)
+    @available(macOS 26.0, *)
+    private func session(for pair: String, _ source: Locale.Language, _ target: Locale.Language) -> TranslationSession {
+        if let known = sessions[pair] { return known }
+        let session: TranslationSession
+        if #available(macOS 26.4, *) {
+            session = TranslationSession(installedSource: source, target: target, preferredStrategy: fast.contains(pair) ? .lowLatency : .highFidelity)
+        } else {
+            session = TranslationSession(installedSource: source, target: target)
+        }
+        sessions[pair] = session
+        return session
+    }
+
+    /// Hands over the answers as they come, and gives up once none came for `patience` seconds.
+    @available(macOS 26.0, *)
+    private func collect(_ session: TranslationSession, _ requests: [TranslationSession.Request], patience: Double,
+                         each: @escaping @MainActor (Int, String) -> Void) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            var isOver = false, last = ContinuousClock.now
+            func finish(_ result: Result<Void, Error>) {
+                guard !isOver else { return }
+                isOver = true
+                continuation.resume(with: result)
+            }
+            let work = Task { @MainActor in
+                do {
+                    for try await response in session.translate(batch: requests) {
+                        guard !isOver else { return }
+                        last = .now
+                        if let id = response.clientIdentifier, let index = Int(id) { each(index, response.targetText) }
+                    }
+                    finish(.success(()))
+                } catch {
+                    finish(.failure(error))
+                }
+            }
+            Task { @MainActor in
+                while !isOver {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    if !isOver, ContinuousClock.now - last > .seconds(patience) {
+                        finish(.failure(EngineError.timedOut))
+                        work.cancel()
+                    }
+                }
+            }
+        }
+    }
+    #endif
 
     nonisolated static func ordered(_ responses: [TranslationSession.Response], count: Int, fallback: [String]) -> [String] {
         var result = fallback
@@ -169,12 +274,19 @@ private struct TranslationHostView: View {
 struct LanguageDownloadButton: View {
     let source: String
     let target: String
+    /// Ask for the fast model (macOS 26.4 and later).
+    var fast = false
     var onDone: () -> Void = {}
     @State private var configuration: TranslationSession.Configuration?
 
     var body: some View {
         Button("Download…") {
-            configuration = .init(source: Locale.Language(identifier: source), target: Locale.Language(identifier: target))
+            let source = Locale.Language(identifier: source), target = Locale.Language(identifier: target)
+            if fast, #available(macOS 26.4, *) {
+                configuration = .init(source: source, target: target, preferredStrategy: .lowLatency)
+            } else {
+                configuration = .init(source: source, target: target)
+            }
         }
         .translationTask(configuration) { session in
             try? await session.prepareTranslation()

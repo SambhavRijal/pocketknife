@@ -41,6 +41,7 @@ final class ScreenTranslateModule: PocketknifeModule {
 
     func start() {
         TranslateMenuBarItem.shared.sync()
+        ScreenTranslator.shared.warmUp()
     }
 
     func stop() {
