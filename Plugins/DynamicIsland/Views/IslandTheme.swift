@@ -9,14 +9,16 @@ enum IslandTheme {
     enum TextRole {
         case display, title, body, label, detail, caption, code
 
-        /// Points before the text size setting.
+        /// Points before the text size setting. Close to macOS's own menu bar and Control Center:
+        /// 12 for names and buttons, 11 for what goes with them, 10 for small print.
         var size: CGFloat {
             switch self {
-            case .display: 30
-            case .title: 17
-            case .body: 14
-            case .label, .detail, .code: 13
-            case .caption: 11.5
+            case .display: 20
+            case .title: 13
+            case .body: 12
+            case .label: 11.5
+            case .detail, .code: 11
+            case .caption: 10
             }
         }
 
@@ -74,6 +76,19 @@ enum IslandTheme {
         return (font.ascender - font.descender + font.leading).rounded(.up)
     }
 
+    // MARK: - Width
+
+    /// The open island's width, unless a wide row in the menu bar needs more.
+    static var openWidth: CGFloat {
+        CGFloat(min(max(IslandSettings.shared.config.openWidth, 300), 600))
+    }
+
+    /// Little room for the text size: things go under each other instead of side by side.
+    static var isNarrow: Bool {
+        let config = IslandSettings.shared.config
+        return config.openWidth / max(1, config.textScale) < 330
+    }
+
     // MARK: - Colour
 
     static var highContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
@@ -121,39 +136,18 @@ enum IslandTheme {
     nonisolated static let spaceS: CGFloat = 8
     nonisolated static let spaceM: CGFloat = 12
     nonisolated static let spaceL: CGFloat = 16
-    nonisolated static let bodyPadding: CGFloat = 16
-    nonisolated static let shellBottomRadius: CGFloat = 30
+    nonisolated static let bodyPadding: CGFloat = 14
+    nonisolated static let shellBottomRadius: CGFloat = 24
     nonisolated static let shellTopRadius: CGFloat = 22
     nonisolated static let neckJoint: CGFloat = 10
-    nonisolated static let cardRadius: CGFloat = 14
+    nonisolated static let cardRadius: CGFloat = 12
     nonisolated static let innerRadius: CGFloat = 8
-    nonisolated static let rowHeight: CGFloat = 48
+    nonisolated static let rowHeight: CGFloat = 40
     nonisolated static let rowSpacing: CGFloat = 6
-    nonisolated static let tabRowHeight: CGFloat = 40
-    nonisolated static let panelMaxHeight: CGFloat = 320
-
-    // MARK: - Motion
-
-    /// Asked for by the system or in the island's own settings.
-    static var reduceMotion: Bool {
-        let motion = IslandSettings.shared.config.motion
-        return motion == .reduced || motion == .none || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
-
-    private static func motion(_ full: Animation) -> Animation? {
-        if IslandSettings.shared.config.motion == .none { return nil }
-        return reduceMotion ? .easeInOut(duration: 0.18) : full
-    }
-
-    static var open: Animation? { motion(.spring(duration: 0.44, bounce: 0.14)) }
-    static var close: Animation? { motion(.spring(duration: 0.28, bounce: 0)) }
-    static var shift: Animation? { motion(.spring(duration: 0.30, bounce: 0.12)) }
-    static var swap: Animation? { motion(.smooth(duration: 0.22)) }
-    static var hover: Animation? { motion(.easeOut(duration: 0.12)) }
-    static var press: Animation? { motion(.spring(duration: 0.20, bounce: 0.3)) }
-
-    /// How one panel replaces another.
-    static var swapTransition: AnyTransition {
-        reduceMotion ? .opacity : AnyTransition(.blurReplace)
-    }
+    nonisolated static let tabRowHeight: CGFloat = 30
+    /// A symbol in a circle at the start of a row or card.
+    nonisolated static let rowIcon: CGFloat = 24
+    /// The smallest button.
+    nonisolated static let button: CGFloat = 24
+    nonisolated static let panelMaxHeight: CGFloat = 280
 }

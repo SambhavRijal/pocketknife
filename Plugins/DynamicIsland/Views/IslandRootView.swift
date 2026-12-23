@@ -6,10 +6,10 @@ import UniformTypeIdentifiers
 struct IslandRootView: View {
     let display: IslandDisplayModel
 
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
     @State private var openTask: Task<Void, Never>?
     @State private var closeTask: Task<Void, Never>?
+    @State private var isOnBubble = false
     @State private var dotsTask: Task<Void, Never>?
     @State private var isDropTargeted = false
 
@@ -35,7 +35,7 @@ struct IslandRootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(animation(config, expanded: layout.expanded), value: AnimationKey(
+        .animation(layout.expanded ? IslandTheme.open : IslandTheme.close, value: AnimationKey(
             expanded: layout.expanded, primaryID: layout.primary?.id,
             frame: CGRect(x: layout.originX, y: layout.topOffset, width: layout.width, height: layout.height),
             neck: CGRect(x: layout.neckLeading, y: 0, width: layout.neckTrailing, height: layout.neckHeight),
@@ -72,10 +72,13 @@ struct IslandRootView: View {
                 if !layout.expanded, config.outlineProgress, let primary = layout.primary,
                    let tint = Self.progressTint(primary.trailing) {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let progress = Self.progress(of: primary, at: context.date)
                         shape
-                            .trim(from: 0, to: Self.progress(of: primary, at: context.date))
+                            .trim(from: 0, to: progress)
                             .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                            .animation(.linear(duration: 1), value: Self.progress(of: primary, at: context.date))
+                            // Near the start its round end would be a stray dot.
+                            .opacity(progress < 0.03 ? 0 : 1)
+                            .animation(IslandTheme.tick, value: progress)
                     }
                     .allowsHitTesting(false)
                 }
@@ -137,16 +140,7 @@ struct IslandRootView: View {
             if layout.expanded {
                 IslandExpandedView(topInset: layout.topInset, scale: layout.scale, barWidth: layout.barWidth)
                     .padding(.horizontal, layout.topRadius)
-                    // Content arrives once the shape is mostly open: it sharpens out of a blur and
-                    // drops into place from under the notch; it leaves fast so the shape can close.
-                    .transition(.asymmetric(
-                        insertion: AnyTransition(.blurReplace)
-                            .combined(with: .offset(x: 0, y: -10))
-                            .combined(with: .scale(scale: 0.97, anchor: .top))
-                            .animation(.spring(duration: 0.38, bounce: 0.1).delay(0.08)),
-                        removal: AnyTransition.opacity
-                            .combined(with: .scale(scale: 0.98, anchor: .top))
-                            .animation(.easeIn(duration: 0.12))))
+                    .transition(IslandTheme.bodyTransition)
             }
             if layout.showsRow {
                 Group {
@@ -168,12 +162,12 @@ struct IslandRootView: View {
                 leading(layout)
                     .padding(.leading, layout.leadingWidth > 0 ? IslandMath.outerPadding : 0)
                 Spacer(minLength: 0)
-                if layout.dotsOnLeft { dots.transition(.opacity) }
+                if layout.dotsOnLeft { dots(layout.dotWidth).transition(.opacity) }
             }
             .frame(width: layout.leftWing)
             Color.clear.frame(width: layout.notchWidth)
             HStack(spacing: 0) {
-                if layout.dotsOnRight { dots.transition(.opacity) }
+                if layout.dotsOnRight { dots(layout.dotWidth).transition(.opacity) }
                 Spacer(minLength: 0)
                 trailing(layout, config)
                     .padding(.trailing, layout.trailingWidth > 0 ? IslandMath.outerPadding : 0)
@@ -187,13 +181,13 @@ struct IslandRootView: View {
             leading(layout)
             if let primary = layout.primary, layout.titleWidth > 0 {
                 Text(primary.title)
-                    .font(.system(size: 13 * layout.scale, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12 * layout.scale, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.88))
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity)
                     .id(primary.id)
-                    .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.28)))
+                    .transition(IslandTheme.swapTransition)
             } else {
                 Spacer(minLength: 0)
             }
@@ -205,7 +199,7 @@ struct IslandRootView: View {
         .padding(.trailing, IslandMath.outerPadding + (layout.dotsOnRight ? IslandMath.dotSlot : 0))
         .overlay(alignment: .trailing) {
             // Centred 13 from the pill's end.
-            if layout.dotsOnRight { dots.padding(.trailing, 3.5).transition(.opacity) }
+            if layout.dotsOnRight { dots(layout.dotWidth).padding(.trailing, 3.5).transition(.opacity) }
         }
     }
 
@@ -214,7 +208,7 @@ struct IslandRootView: View {
         if let primary = layout.primary, layout.leadingWidth > 0 {
             Group {
                 if let mood = messenger(for: primary) {
-                    CompanionView(mood: mood, size: 22, anchor: CGPoint(
+                    CompanionView(mood: mood, size: 16, anchor: CGPoint(
                         x: display.windowMinX + layout.originX + layout.rowX + IslandMath.outerPadding
                             + layout.leadingWidth / 2,
                         y: display.geometry.screenFrame.maxY - layout.rowHeight / 2),
@@ -226,7 +220,7 @@ struct IslandRootView: View {
             }
             .frame(width: layout.leadingWidth)
             .id(primary.id)
-            .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.28)))
+            .transition(IslandTheme.swapTransition)
         }
     }
 
@@ -234,10 +228,10 @@ struct IslandRootView: View {
     private func trailing(_ layout: IslandLayout, _ config: IslandConfig) -> some View {
         if layout.trailingWidth > 0 {
             if let primary = layout.primary {
-                GlyphView(glyph: primary.trailing, scale: layout.scale)
+                GlyphView(glyph: primary.trailing, scale: layout.scale, isShort: layout.trailingIsShort)
                     .frame(width: layout.trailingWidth)
                     .id(primary.id)
-                    .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.28)))
+                    .transition(IslandTheme.swapTransition)
             } else if layout.showsRest {
                 restAccessory(layout, config)
                     .frame(width: layout.trailingWidth)
@@ -277,18 +271,14 @@ struct IslandRootView: View {
     private func bubbles(_ layout: IslandLayout) -> some View {
         HStack(spacing: IslandMath.bubbleSpacing) {
             ForEach(layout.bubbles) { bubble in
-                Circle()
-                    .fill(Color.black)
-                    .frame(width: layout.height, height: layout.height)
-                    .overlay(GlyphView(glyph: bubble.leading, scale: layout.scale * 0.85))
-                    .contentShape(Circle())
-                    .onTapGesture { center.pin(bubble.id) }
-                    .help(bubble.title)
-                    .accessibilityElement()
-                    .accessibilityLabel(bubble.title)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { center.pin(bubble.id) }
-                    .transition(.scale.combined(with: .opacity))
+                IslandBubble(activity: bubble, size: layout.bubbleSize, scale: layout.scale * 0.9) {
+                    center.open(bubble, on: display.displayID)
+                } onHover: { inside in
+                    // The bubbles are outside the island, but resting on one doesn't close it.
+                    isOnBubble = inside
+                    if inside { closeTask?.cancel() } else { closeSoon() }
+                }
+                .transition(.scale.combined(with: .opacity))
             }
         }
     }
@@ -313,7 +303,7 @@ struct IslandRootView: View {
     }
 
     /// Camera above microphone, always in the same place.
-    private var dots: some View {
+    private func dots(_ width: CGFloat) -> some View {
         VStack(spacing: withoutColor ? 2 : 4) {
             if display.dots.camera {
                 dot(Color(red: 0.20, green: 0.84, blue: 0.29), symbol: "video.fill", label: "Camera in use")
@@ -322,7 +312,7 @@ struct IslandRootView: View {
                 dot(Color(red: 1, green: 0.62, blue: 0.04), symbol: "mic.fill", label: "Microphone in use")
             }
         }
-        .frame(width: IslandMath.dotSlot)
+        .frame(width: width)
     }
 
     private func dot(_ color: Color, symbol: String, label: String) -> some View {
@@ -330,7 +320,7 @@ struct IslandRootView: View {
             if withoutColor {
                 Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(color)
             } else {
-                Circle().fill(color).frame(width: 7, height: 7)
+                Circle().fill(color).frame(width: 6, height: 6)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -358,27 +348,24 @@ struct IslandRootView: View {
         } else {
             openTask?.cancel()
             guard expanded else { return }
-            let delay = config.closeDelay
-            closeTask?.cancel()
-            closeTask = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, !isDropTargeted, IslandCenter.shared.holdOpen == 0 else { return }
-                IslandCenter.shared.collapse()
-            }
+            closeSoon()
         }
     }
 
-    private func animation(_ config: IslandConfig, expanded: Bool) -> Animation? {
-        let motion = systemReduceMotion && config.motion != .none ? .reduced : config.motion
-        switch motion {
-        case .smooth:
-            // Opening unfolds with a small, capped swing; closing tucks back in without any
-            // bounce and a little faster, so it never feels like it lingers.
-            return expanded ? .spring(duration: 0.44, bounce: 0.14) : .spring(duration: 0.28, bounce: 0)
-        case .apple: return .spring(response: 0.42, dampingFraction: expanded ? 0.78 : 0.9)
-        case .snappy: return .spring(response: 0.26, dampingFraction: 0.92)
-        case .reduced: return .easeInOut(duration: 0.18)
-        case .none: return nil
+    /// Closes the open island in a moment, unless the pointer is back on it or on a bubble.
+    private func closeSoon() {
+        guard center.isExpanded(on: display.displayID) else { return }
+        let delay = settings.config.closeDelay
+        closeTask?.cancel()
+        closeTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, !isDropTargeted, IslandCenter.shared.holdOpen == 0 else { return }
+            if display.isOnIsland(screenPoint: NSEvent.mouseLocation) {
+                // Resting just outside a rounded corner: no more hover events come, so look again.
+                if !display.isHovering, !isOnBubble { closeSoon() }
+                return
+            }
+            IslandCenter.shared.collapse()
         }
     }
 
@@ -409,5 +396,31 @@ struct IslandRootView: View {
         guard config.glow, layout.primary?.kind == .nowPlaying || layout.expanded,
               let tint = NowPlayingSource.shared.track?.tint else { return .clear }
         return tint.opacity(0.45)
+    }
+}
+
+/// Something else that's live, as a round button beside the island. It lights up under the pointer,
+/// says what it is, and a click opens its tab. It never trades places with the main one.
+private struct IslandBubble: View {
+    let activity: IslandActivity
+    let size: CGFloat
+    let scale: CGFloat
+    let action: () -> Void
+    let onHover: (Bool) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            GlyphView(glyph: activity.leading, scale: scale)
+                .frame(width: size, height: size)
+                .background(Circle().fill(hovering ? IslandTheme.surfacePress : .clear))
+                .background(Circle().fill(Color.black))
+                .contentShape(Circle())
+        }
+        .buttonStyle(IslandPressStyle())
+        .onHover { hovering = $0; onHover($0) }
+        .animation(IslandTheme.hover, value: hovering)
+        .help("\(activity.title). Click to open.")
+        .accessibilityLabel(activity.title)
     }
 }

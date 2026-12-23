@@ -8,9 +8,7 @@ struct WatchPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             if source.watchers.isEmpty {
                 HStack(spacing: 12) {
-                    Image(systemName: "eye.circle.fill")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.orange)
+                    IslandRowIcon(symbol: "eye.fill", tint: .orange)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Watch any part of any window")
                             .font(IslandTheme.font(.label))
@@ -21,14 +19,13 @@ struct WatchPanel: View {
                     }
                 }
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
+                FittedScroll(maxHeight: 200) {
                     VStack(spacing: 8) {
                         ForEach(source.watchers) { watcher in
-                            WatcherRow(watcher: watcher)
+                            WatcherRow(watcher: watcher).transition(IslandTheme.itemTransition)
                         }
                     }
                 }
-                .frame(maxHeight: 220)
             }
             HStack {
                 IslandChip(title: "Watch Part of a Window", symbol: "viewfinder", prominent: true) {
@@ -42,6 +39,7 @@ struct WatchPanel: View {
                 }
             }
         }
+        .animation(IslandTheme.shift, value: source.watchers.map(\.id))
     }
 }
 
@@ -58,10 +56,11 @@ private struct WatcherRow: View {
                     Color.white.opacity(0.08).overlay(ProgressView().controlSize(.small))
                 }
             }
-            .frame(width: 96, height: 60)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .frame(width: 80, height: 50)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.orange.opacity(watcher.isMoving ? 0.8 : 0.25), lineWidth: 1))
+            .animation(IslandTheme.swap, value: watcher.isMoving)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(watcher.name)
@@ -101,7 +100,8 @@ private struct WatcherRow: View {
             }
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+        .islandCard()
+        .animation(IslandTheme.shift, value: watcher.mode)
         .islandTyping(watcher.mode == .text)
         .onAppear { phrase = watcher.phrase }
     }

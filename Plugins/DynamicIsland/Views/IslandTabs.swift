@@ -30,9 +30,9 @@ struct IslandTabRow: View {
     @Namespace private var selection
     @State private var rowWidth: CGFloat?
 
-    private static let iconWidth: CGFloat = 36
+    private static let iconWidth: CGFloat = 30
     private static let spacing: CGFloat = 2
-    private static let gearWidth: CGFloat = 32
+    private static let gearWidth: CGFloat = 26
 
     var body: some View {
         let shown = visibleTabs
@@ -52,8 +52,8 @@ struct IslandTabRow: View {
                 }
             }
             Spacer(minLength: 0)
-            IslandIconButton(symbol: "gearshape.fill", size: 14, help: "Dynamic Island settings",
-                             box: Self.gearWidth, tint: IslandTheme.inkFaint) {
+            IslandIconButton(symbol: "gearshape.fill", size: 12, help: "Dynamic Island settings",
+                             box: Self.gearWidth, tint: IslandTheme.inkSoft) {
                 center.collapse()
                 PocketknifeHost.openSettings(.dynamicIsland)
             }
@@ -90,12 +90,11 @@ struct IslandTabRow: View {
 
     /// Six, or fewer when the island is narrow or the text is large.
     private var places: Int {
-        let config = IslandSettings.shared.config
-        let width = rowWidth ?? CGFloat(min(max(config.openWidth, 360), 700)) - 2 * IslandTheme.bodyPadding
+        let width = rowWidth ?? IslandTheme.openWidth - 2 * IslandTheme.bodyPadding
         let names = panels.map(\.shortTitle) + ["More"]
         let widestName = names.map { IslandTheme.width(of: $0, .label) }.max() ?? 60
         // Icon, gap and padding around the name, and a little for rounding.
-        let named = widestName + 14 + 6 + 24 + 4
+        let named = widestName + 14 + 5 + 20 + 4
         let free = width - named - Self.gearWidth - Self.spacing * 2
         return min(6, max(2, 1 + Int(free / (Self.iconWidth + Self.spacing))))
     }
@@ -115,7 +114,7 @@ private struct IslandTab: View {
     var body: some View {
         Button(action: action) {
             label
-                .frame(height: 32)
+                .frame(height: 25)
                 .background {
                     // One capsule that slides between tabs instead of blinking.
                     if isSelected {
@@ -126,14 +125,14 @@ private struct IslandTab: View {
                 .overlay(alignment: .topTrailing) {
                     if isWaiting {
                         Circle().fill(IslandTheme.attention)
-                            .frame(width: 6, height: 6)
-                            .padding(3)
+                            .frame(width: 5, height: 5)
+                            .padding(2)
                     }
                 }
                 .contentShape(Capsule())
         }
         .buttonStyle(IslandPressStyle())
-        .foregroundStyle(isSelected || hovering ? IslandTheme.ink : IslandTheme.inkFaint)
+        .foregroundStyle(isSelected || hovering ? IslandTheme.ink : IslandTheme.inkSoft)
         .onHover { hovering = $0 }
         .animation(IslandTheme.hover, value: hovering)
         .help(help)
@@ -142,10 +141,11 @@ private struct IslandTab: View {
     }
 
     private var label: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Image(systemName: symbol)
-                .font(IslandTheme.icon(14))
-                .symbolRenderingMode(.hierarchical)
+                .font(IslandTheme.icon(12))
+                // One flat colour, so none looks switched off.
+                .symbolRenderingMode(.monochrome)
             if isSelected {
                 Text(title)
                     .font(IslandTheme.font(.label))
@@ -153,8 +153,8 @@ private struct IslandTab: View {
                     .fixedSize()
             }
         }
-        .padding(.horizontal, isSelected ? IslandTheme.spaceM : 0)
-        .frame(minWidth: 36)
+        .padding(.horizontal, isSelected ? 10 : 0)
+        .frame(minWidth: 30)
     }
 }
 
@@ -166,7 +166,7 @@ struct IslandMoreGrid: View {
 
     var body: some View {
         FittedScroll(maxHeight: IslandTheme.panelMaxHeight) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: IslandTheme.spaceS), count: 3),
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: IslandTheme.spaceS), count: IslandTheme.isNarrow ? 2 : 3),
                       spacing: IslandTheme.spaceS) {
                 ForEach(panels) { panel in
                     IslandMoreTile(panel: panel, isSelected: panel == selected) { choose(panel) }
@@ -186,8 +186,8 @@ private struct IslandMoreTile: View {
         Button(action: action) {
             HStack(spacing: IslandTheme.spaceS) {
                 Image(systemName: panel.symbol)
-                    .font(IslandTheme.icon(14))
-                    .symbolRenderingMode(.hierarchical)
+                    .font(IslandTheme.icon(12))
+                    .symbolRenderingMode(.monochrome)
                     .frame(width: 18)
                 Text(panel.shortTitle)
                     .font(IslandTheme.font(.body))
@@ -196,7 +196,7 @@ private struct IslandMoreTile: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, IslandTheme.spaceM)
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .frame(maxWidth: .infinity, minHeight: 36)
             .islandCard(isSelected || hovering ? IslandTheme.surfaceHover : IslandTheme.surface)
             .contentShape(RoundedRectangle(cornerRadius: IslandTheme.cardRadius, style: .continuous))
         }

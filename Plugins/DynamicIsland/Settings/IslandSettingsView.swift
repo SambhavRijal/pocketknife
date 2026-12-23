@@ -135,7 +135,7 @@ struct IslandSettingsView: View {
             if settings.config.externalStyle == .pill {
                 Toggle("Keep the pill showing when nothing is live", isOn: $settings.config.pillAtRest)
             }
-            pointsSlider("Open width", value: $settings.config.openWidth, range: 360...700, step: 10)
+            pointsSlider("Open width", value: $settings.config.openWidth, range: 300...600, step: 10)
             resetWidthRow
             pointsSlider("Open height (minimum)", value: $settings.config.openMinHeight, range: 0...360,
                          step: 10, zeroLabel: "Fit")

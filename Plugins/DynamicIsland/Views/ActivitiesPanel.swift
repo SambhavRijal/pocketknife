@@ -20,7 +20,7 @@ struct ActivitiesPanel: View {
             } else if !(showsAsk && askIsLong) {
                 FittedScroll(maxHeight: showsAsk ? 108 : IslandTheme.panelMaxHeight) {
                     VStack(spacing: IslandTheme.rowSpacing) {
-                        ForEach(items) { ActivityCard(activity: $0) }
+                        ForEach(items) { ActivityCard(activity: $0).transition(IslandTheme.itemTransition) }
                     }
                 }
             }
@@ -46,21 +46,31 @@ struct ActivityCard: View {
         VStack(alignment: .leading, spacing: IslandTheme.spaceS) {
             HStack(spacing: 10) {
                 GlyphView(glyph: activity.leading)
-                    .frame(width: 30, height: 30)
+                    .frame(width: IslandTheme.rowIcon, height: IslandTheme.rowIcon)
                     .background(Circle().fill(IslandTheme.surface))
                     .accessibilityHidden(true)
                 words
                 Spacer(minLength: 6)
-                IslandIconButton(symbol: "xmark", size: 12, help: "Dismiss", tint: IslandTheme.inkSoft) {
+                time
+                IslandIconButton(symbol: "xmark", size: 10, help: "Dismiss", tint: IslandTheme.inkSoft,
+                                 fill: IslandTheme.surfaceHover) {
                     IslandCenter.shared.end(id: activity.id)
                 }
             }
             // Buttons get their own line, so the title is never squeezed.
             if !activity.actions.isEmpty { actions }
         }
-        .padding(10)
+        .padding(8)
         .frame(minHeight: IslandTheme.rowHeight)
         .islandCard()
+    }
+
+    /// A timer's own row says how long is left.
+    @ViewBuilder
+    private var time: some View {
+        if activity.kind == .timer {
+            GlyphView(glyph: activity.trailing).fixedSize()
+        }
     }
 
     private var words: some View {
@@ -87,6 +97,6 @@ struct ActivityCard: View {
                 }
             }
         }
-        .padding(.leading, 40)
+        .padding(.leading, IslandTheme.rowIcon + 10)
     }
 }

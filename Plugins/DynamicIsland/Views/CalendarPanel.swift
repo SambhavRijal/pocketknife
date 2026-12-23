@@ -28,9 +28,11 @@ struct CalendarPanel: View {
     }
 
     private func columns(now: Date) -> some View {
-        HStack(alignment: .top, spacing: IslandTheme.spaceL) {
+        let columns = IslandTheme.isNarrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: IslandTheme.spaceM))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: IslandTheme.spaceL))
+        return columns {
             CalendarDateColumn(now: now, events: todayEvents(now), showsMonth: $showsMonth)
-                .frame(width: 116, alignment: .leading)
+                .frame(width: IslandTheme.isNarrow ? nil : 100, alignment: .leading)
             Group {
                 if showsMonth {
                     MonthGrid(today: now)
@@ -290,7 +292,7 @@ private struct CalendarEventRow: View {
                 CalendarJoinButton(event: event, link: link, isNear: isNear)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .frame(minHeight: IslandTheme.rowHeight)
         .islandCard(fill)
         .onHover { hovering = $0 }
@@ -300,7 +302,7 @@ private struct CalendarEventRow: View {
     private var details: some View {
         HStack(spacing: 10) {
             Capsule().fill(IslandTheme.legible(event.color))
-                .frame(width: 4, height: 30)
+                .frame(width: 3, height: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text(event.title)
                     .font(IslandTheme.font(.body))
@@ -355,7 +357,7 @@ private struct CalendarJoinButton: View {
             IslandChip(title: "Join", symbol: "video.fill", prominent: true) { join() }
                 .accessibilityLabel("Join \(event.title)")
         } else {
-            IslandIconButton(symbol: "video.fill", size: 13, help: "Open the link for \(event.title)",
+            IslandIconButton(symbol: "video.fill", size: 12, help: "Open the link for \(event.title)",
                              fill: IslandTheme.surfaceHover) { join() }
         }
     }
@@ -447,14 +449,14 @@ private struct MonthDayCell: View {
     var body: some View {
         if number < 1 {
             Color.clear
-                .frame(width: 26, height: 24)
+                .frame(width: 24, height: 21)
                 .accessibilityHidden(true)
         } else {
             Text("\(number)")
                 .font(IslandTheme.font(isToday ? .label : .detail).monospacedDigit())
                 .foregroundStyle(isToday ? Color.black : IslandTheme.ink)
                 .minimumScaleFactor(0.8)
-                .frame(width: 26, height: 24)
+                .frame(width: 24, height: 21)
                 .background(Capsule().fill(isToday ? IslandTheme.ink : Color.clear))
                 .accessibilityLabel(isToday ? "\(number), today" : "\(number)")
         }

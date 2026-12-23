@@ -8,15 +8,16 @@ struct TimersPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !source.timers.isEmpty {
-                FittedScroll(maxHeight: 190) {
+                FittedScroll(maxHeight: 170) {
                     VStack(spacing: IslandTheme.rowSpacing) {
-                        ForEach(source.timers) { TimerCard(timer: $0) }
+                        ForEach(source.timers) { TimerCard(timer: $0).transition(IslandTheme.itemTransition) }
                     }
                 }
             }
 
             // The two modes get real tiles, so their names have room and never wrap.
-            HStack(spacing: 8) {
+            let tiles = IslandTheme.isNarrow ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+            tiles {
                 TimerModeTile(title: "Pomodoro", detail: "\(Int(options.pomodoroWork)) min focus",
                               symbol: "leaf.fill", tint: .red) { source.startPomodoro() }
                 TimerModeTile(title: "Stopwatch", detail: "Count up",
@@ -24,14 +25,15 @@ struct TimersPanel: View {
             }
 
             // As many lines as they need, so none is cut off at the edge.
-            IslandWrap(spacing: 6) {
+            IslandWrap(spacing: 5) {
                 ForEach(options.presets, id: \.self) { minutes in
-                    IslandChip(title: "\(minutes) min") {
+                    IslandChip(title: "\(minutes) min", padding: 8) {
                         source.startCountdown(minutes: Double(minutes))
                     }
                 }
             }
         }
+        .animation(IslandTheme.shift, value: source.timers.map(\.id))
     }
 }
 
@@ -44,9 +46,9 @@ struct TimerCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Image(systemName: timer.symbol)
-                    .font(IslandTheme.icon(15))
+                    .font(IslandTheme.icon(13))
                     .foregroundStyle(timer.color)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 30, height: 30)
                     .background(Circle().fill(timer.color.opacity(0.18)))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(timer.isPaused ? "\(timer.label) · Paused" : timer.label)
@@ -72,8 +74,9 @@ struct TimerCard: View {
                 progress
             }
         }
-        .padding(12)
+        .padding(10)
         .islandCard()
+        .animation(IslandTheme.swap, value: timer.isPaused)
     }
 
     @ViewBuilder
@@ -103,16 +106,17 @@ struct TimerCard: View {
                 }
             }
             .frame(height: 4)
-            .animation(IslandTheme.reduceMotion ? nil : .linear(duration: 1), value: done)
+            .animation(IslandTheme.tick, value: done)
         }
     }
 
     private func roundButton(_ symbol: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(IslandTheme.icon(13))
+                .font(IslandTheme.icon(11))
                 .foregroundStyle(tint)
-                .frame(width: 32, height: 32)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 26, height: 26)
                 .background(Circle().fill(tint.opacity(0.18)))
                 .contentShape(Circle())
         }
@@ -135,9 +139,9 @@ struct TimerModeTile: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .font(IslandTheme.icon(14))
+                    .font(IslandTheme.icon(12))
                     .foregroundStyle(tint)
-                    .frame(width: 30, height: 30)
+                    .frame(width: IslandTheme.rowIcon, height: IslandTheme.rowIcon)
                     .background(Circle().fill(tint.opacity(0.18)))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
@@ -150,10 +154,10 @@ struct TimerModeTile: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(10)
+            .padding(8)
             .frame(maxWidth: .infinity)
             .islandCard(hovering ? IslandTheme.surfaceHover : IslandTheme.surface)
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: IslandTheme.cardRadius, style: .continuous))
         }
         .buttonStyle(IslandPressStyle())
         .onHover { hovering = $0 }

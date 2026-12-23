@@ -54,7 +54,7 @@ struct AskStack: View {
     private func note(_ answered: AnsweredAsk) -> some View {
         HStack(spacing: IslandTheme.spaceS) {
             Image(systemName: "checkmark.circle.fill")
-                .font(IslandTheme.icon(14))
+                .font(IslandTheme.icon(12))
                 .foregroundStyle(IslandTheme.live)
             Text("You answered: \(answered.choice)")
                 .font(IslandTheme.font(.detail))
@@ -62,7 +62,7 @@ struct AskStack: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .islandCard()
         .accessibilityElement(children: .combine)
     }
@@ -152,7 +152,7 @@ struct AskCard: View {
     private var header: some View {
         HStack(spacing: IslandTheme.spaceS) {
             Image(systemName: "hand.raised.fill")
-                .font(IslandTheme.icon(13))
+                .font(IslandTheme.icon(12))
                 .foregroundStyle(IslandTheme.attention)
                 .accessibilityHidden(true)
             Text([request.agent, request.project].compactMap { $0 }.joined(separator: " in "))
@@ -172,7 +172,7 @@ struct AskCard: View {
                     .opacity(position >= count - 1 ? 0.35 : 1)
             }
         }
-        .frame(minHeight: 30)
+        .frame(minHeight: 26)
     }
 
     @ViewBuilder
@@ -227,10 +227,10 @@ private struct AskButton: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, IslandTheme.spaceM)
                 .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .background(RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background(RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .fill(hovering ? IslandTheme.surfacePress : IslandTheme.surfaceHover))
-                .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
         }
         .buttonStyle(IslandPressStyle())
         .opacity(isEnabled ? 1 : 0.5)

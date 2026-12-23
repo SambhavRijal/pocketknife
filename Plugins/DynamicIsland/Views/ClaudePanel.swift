@@ -15,6 +15,10 @@ struct ClaudePanel: View {
                 conversation
             }
         }
+        .animation(IslandTheme.shift, value: chat.messages.map(\.id))
+        .animation(IslandTheme.shift, value: chat.errorText)
+        .animation(IslandTheme.shift, value: chat.attachment)
+        .animation(IslandTheme.swap, value: chat.isReplying)
         .islandTyping()
         .onAppear { inputFocused = true }
         .onChange(of: IslandCenter.shared.isEngaged) { _, engaged in if engaged { inputFocused = true } }
@@ -37,7 +41,7 @@ struct ClaudePanel: View {
             }
             if let attachment = chat.attachment {
                 HStack(spacing: 8) {
-                    AttachmentThumb(url: attachment, size: 40)
+                    AttachmentThumb(url: attachment, size: 34)
                     Text("Picture attached · ask anything about it")
                         .font(IslandTheme.font(.caption))
                         .foregroundStyle(IslandTheme.inkSoft)
@@ -52,7 +56,7 @@ struct ClaudePanel: View {
     private var suggestions: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                ClaudeMark(size: 26, thinking: false)
+                ClaudeMark(size: 24, thinking: false)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Ask Claude, or tell it what to do")
                         .font(IslandTheme.font(.body))
@@ -86,17 +90,16 @@ struct ClaudePanel: View {
 
     private var transcript: some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
+            FittedScroll(maxHeight: 210) {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(chat.messages) { message in
-                        bubble(message).id(message.id)
+                        bubble(message).id(message.id).transition(IslandTheme.itemTransition)
                     }
                 }
                 .padding(.vertical, 2)
             }
-            .frame(maxHeight: 230)
             .onChange(of: chat.messages.last?.text) { _, _ in
-                if let last = chat.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                if let last = chat.messages.last { withAnimation(IslandTheme.shift) { proxy.scrollTo(last.id, anchor: .bottom) } }
             }
         }
     }
@@ -108,18 +111,18 @@ struct ClaudePanel: View {
             HStack(alignment: .bottom, spacing: 6) {
                 Spacer(minLength: 40)
                 if let path = message.imagePath {
-                    AttachmentThumb(url: URL(fileURLWithPath: path), size: 44)
+                    AttachmentThumb(url: URL(fileURLWithPath: path), size: 36)
                 }
                 Text(message.text)
                     .font(IslandTheme.font(.detail))
                     .lineLimit(6)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(IslandTheme.surfacePress))
             }
         case .assistant:
             HStack(alignment: .top, spacing: 8) {
-                ClaudeMark(size: 18, thinking: chat.isReplying && message.id == chat.messages.last?.id)
+                ClaudeMark(size: 16, thinking: chat.isReplying && message.id == chat.messages.last?.id)
                 if message.text.isEmpty {
                     Text("Thinking…")
                         .font(IslandTheme.font(.detail))
@@ -138,7 +141,7 @@ struct ClaudePanel: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(Capsule().fill(Color.green.opacity(0.14)))
-                                .transition(.scale.combined(with: .opacity))
+                                .transition(IslandTheme.itemTransition)
                         }
                     }
                 }
@@ -156,8 +159,8 @@ struct ClaudePanel: View {
                 .focused($inputFocused)
                 .onSubmit { chat.send() }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.1)))
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.1)))
             if chat.messages.isEmpty == false, chat.attachment == nil {
                 IslandIconButton(symbol: "eye", size: 12, help: "Look at my screen") { chat.lookAtScreen() }
             }
@@ -191,11 +194,12 @@ struct ClaudePanel: View {
             Image(systemName: symbol)
                 .font(IslandTheme.font(.detail))
                 .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: IslandTheme.button, height: IslandTheme.button)
                 .background(Circle().fill(prominent ? Color.accentColor : Color.white.opacity(0.15)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandPressStyle())
         .help(help)
         .accessibilityLabel(help)
     }
@@ -205,7 +209,7 @@ struct ClaudePanel: View {
     private var setup: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                ClaudeMark(size: 30, thinking: false)
+                ClaudeMark(size: 26, thinking: false)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Chat with Claude from the island")
                         .font(IslandTheme.font(.body))
@@ -218,20 +222,21 @@ struct ClaudePanel: View {
             HStack(spacing: 8) {
                 SecureField("sk-ant-…", text: $keyDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .focused($inputFocused)
                     .onSubmit { save() }
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.1)))
                 IslandChip(title: "Save", symbol: "key.fill", prominent: true) { save() }
             }
             Button("Get a key at console.anthropic.com") {
                 if let url = URL(string: "https://console.anthropic.com/settings/keys") { NSWorkspace.shared.open(url) }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(IslandPressStyle())
             .font(IslandTheme.font(.caption))
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(IslandTheme.ink)
+            .underline()
             Text("The key is kept in your keychain.")
                 .font(IslandTheme.font(.caption))
                 .foregroundStyle(IslandTheme.inkFaint)

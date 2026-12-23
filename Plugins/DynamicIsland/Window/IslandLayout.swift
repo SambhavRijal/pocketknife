@@ -54,15 +54,19 @@ struct IslandLayout {
     let leadingWidth: CGFloat
     let titleWidth: CGFloat
     let trailingWidth: CGFloat
+    /// Only the short form of the right glyph fits.
+    let trailingIsShort: Bool
     let dotsOnLeft: Bool
     let dotsOnRight: Bool
+    let dotWidth: CGFloat
 
     // The open body.
     let topInset: CGFloat
     let barWidth: CGFloat?
     let openMinHeight: CGFloat?
 
-    private let bubbleSize: CGFloat
+    /// The bubbles keep one size and one place, whether the island is touched, open or closed.
+    let bubbleSize: CGFloat
     private let freeMinX: CGFloat
     private let freeMaxX: CGFloat
     private let windowMinX: CGFloat
@@ -81,7 +85,8 @@ struct IslandLayout {
         let fakeNotch = !pill && !geometry.hasNotch
         let avoidsIcons = config.avoidMenuBarIcons && !standAside
         let pillSize = pill ? CGFloat(min(max(config.pillSize, 0.7), 1.8)) : 1
-        let textScale = CGFloat(min(max(config.textScale, 0.85), 1.4)) * pillSize
+        // The bar's height is fixed, so larger text may only grow what's in it a little.
+        let textScale = CGFloat(min(max(config.textScale, 0.85), 1.1)) * pillSize
         let notchX = geometry.notchMidX - display.windowMinX
 
         // Free space, from the notch's edges. Without limits it's only the panel's own width.
@@ -129,7 +134,8 @@ struct IslandLayout {
         let pull = open || peek || !config.magnetic ? 0 : CGFloat(center.pull[display.displayID] ?? 0)
         let base = pill ? (max(26, geometry.barHeight - 4) * pillSize).rounded() : bar
         let closedHeight = base + (peek ? 3 : 0) + (4 * pull).rounded()
-        let swell = avoidsIcons || open ? 0 : (peek ? 6 : 0) + (9 * pull).rounded()
+        // Not with bubbles beside it: it would grow over them.
+        let swell = avoidsIcons || open || !others.isEmpty ? 0 : (peek ? 6 : 0) + (9 * pull).rounded()
 
         // The closed island, which is also the open one's neck.
         let leading = main.map { ($0.leading.preferredWidth * textScale).rounded(.up) } ?? 0
@@ -139,9 +145,11 @@ struct IslandLayout {
         var glyphs = (leading: CGFloat(0), title: CGFloat(0), trailing: CGFloat(0))
         var wings = (left: CGFloat(0), right: CGFloat(0))
         var dotSides = (left: false, right: false)
+        var dotSlot = IslandMath.dotSlot
         var shoulder: CGFloat = 0
         var neckWidth: CGFloat = 0
         var restFits = false
+        var isShort = false
 
         if pill {
             var fit = IslandMath.Pill()
@@ -168,12 +176,19 @@ struct IslandLayout {
             neckWidth = fit.width
         } else if fakeNotchFits {
             // At rest an accessory sits on the right, with the same empty space on the left.
-            let fit = IslandMath.compact(leading: hasRest ? restWidth : leading,
+            var fit = IslandMath.compact(leading: hasRest ? restWidth : leading,
                                          trailing: hasRest ? restWidth : trailing,
                                          dots: !dots.isEmpty, room: room)
+            if fit.trailing == 0, let short = main?.trailing.shortWidth {
+                // "25m" beats no time at all.
+                fit = IslandMath.compact(leading: leading, trailing: (short * textScale).rounded(.up),
+                                         dots: !dots.isEmpty, room: room)
+                isShort = fit.trailing > 0
+            }
             glyphs = (fit.leading, 0, fit.trailing)
             wings = (fit.leftWing, fit.rightWing)
             dotSides = (fit.dotsOnLeft, fit.dotsOnRight)
+            dotSlot = fit.dotWidth
             shoulder = fit.shoulder
             restFits = hasRest && fit.trailing > 0
             neckWidth = wings.left + notch + wings.right
@@ -200,7 +215,7 @@ struct IslandLayout {
 
         // Never narrower than the neck, with enough of a step for the curves between them.
         let reach = max(notchX - neckMin, neckMin + neckWidth - notchX)
-        let bodyWidth = min(max(CGFloat(min(max(config.openWidth, 360), 700)), hasNeck ? 2 * reach + 40 : 0),
+        let bodyWidth = min(max(IslandTheme.openWidth, hasNeck ? 2 * reach + 40 : 0),
                             IslandWindowController.panelSize.width - 2 * Self.edgeMargin)
         let bodyMin = notchX - bodyWidth / 2, bodyMax = notchX + bodyWidth / 2
 
@@ -219,21 +234,23 @@ struct IslandLayout {
         leadingWidth = glyphs.leading
         titleWidth = glyphs.title
         trailingWidth = glyphs.trailing
+        trailingIsShort = isShort
         dotsOnLeft = dotSides.left && !floats
         dotsOnRight = dotSides.right && !floats
+        dotWidth = dotSlot
         topOffset = offset
         height = open ? ledge : closedHeight
         rowHeight = open ? base : closedHeight
         rowWidth = neckWidth
         showsRow = !floats && neckWidth > 0
         neckHeight = floats ? 0 : ledge
-        bodyTopRadius = 22
+        bodyTopRadius = 20
         // The curve into the body flares out at menu bar height, so it stays in the free space too.
         joint = max(0, min(10, neckMin - freeMinX, freeMaxX - neckMin - neckWidth))
 
         if open {
             topRadius = floats ? 0 : shoulder
-            bottomRadius = 30
+            bottomRadius = 24
             originX = bodyMin - topRadius
             width = bodyWidth + 2 * topRadius
             neckLeading = hasNeck ? max(0, neckMin - bodyMin) : 0
@@ -257,12 +274,12 @@ struct IslandLayout {
         topSlop = floats && offset <= 6 ? offset : 0
         shadowTop = avoidsIcons ? geometry.barHeight - offset : nil
 
-        bubbleSize = closedHeight
-        if open || neckWidth <= 0 {
+        bubbleSize = base
+        if floats || neckWidth <= 0 || (open && !hasNeck) {
             bubbles = []
         } else {
             let taken = pill ? neckWidth / 2 : wings.right
-            bubbles = Array(others.prefix(IslandMath.bubbleCount(wanted: others.count, size: closedHeight,
+            bubbles = Array(others.prefix(IslandMath.bubbleCount(wanted: others.count, size: base,
                                                                  taken: taken + swell, room: room.right)))
         }
 
@@ -272,7 +289,7 @@ struct IslandLayout {
     }
 
     /// Left edge of a bubble, from the island's own left edge.
-    var bubblesX: CGFloat { width - topRadius + IslandMath.bubbleGap }
+    var bubblesX: CGFloat { rowX + rowWidth + IslandMath.bubbleGap }
 
     var shape: IslandShape {
         IslandShape(topRadius: topRadius, bottomRadius: bottomRadius, isPill: isPill, neckLeading: neckLeading,
@@ -287,14 +304,13 @@ struct IslandLayout {
             point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY
         }
         let maxX = originX + width
-        guard expanded else {
-            if inside(originX, maxX, top, topOffset + height) { return true }
-            guard !bubbles.isEmpty else { return false }
-            let count = CGFloat(bubbles.count)
-            let start = originX + bubblesX
-            return inside(start, start + count * bubbleSize + (count - 1) * IslandMath.bubbleSpacing,
-                          top, topOffset + bubbleSize)
+        if !bubbles.isEmpty {
+            for index in bubbles.indices {
+                let start = originX + bubblesX + CGFloat(index) * (bubbleSize + IslandMath.bubbleSpacing)
+                if inside(start, start + bubbleSize, top, topOffset + bubbleSize) { return true }
+            }
         }
+        guard expanded else { return inside(originX, maxX, top, topOffset + height) }
         let bottom = openHeight > 0 ? topOffset + openHeight : IslandWindowController.panelSize.height
         if neckLeading > 0 || neckTrailing > 0 {
             return inside(originX + neckLeading, maxX - neckTrailing, top, topOffset + neckHeight)

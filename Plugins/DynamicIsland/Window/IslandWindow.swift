@@ -154,7 +154,7 @@ final class IslandWindowController {
         panel.contentView = nil
     }
 
-    /// Trackpad swipes over the island: up dismisses, sideways switches the main activity.
+    /// Trackpad swipes over the island: up dismisses, a clear sideways one switches the main activity.
     private func handleScroll(_ event: NSEvent) {
         guard event.hasPreciseScrollingDeltas else { return }
         let config = IslandSettings.shared.config
@@ -176,9 +176,11 @@ final class IslandWindowController {
                 } else if !fingersDown, config.swipeToDismiss {
                     center.dismissCurrent()                  // push it back up
                 }
-            } else if abs(dx) > 40 {
+            } else if !center.isExpanded, abs(dx) > 80, abs(dx) > 2 * abs(dy) {
+                // A clear sideways swipe on the closed island only: scrolling inside the open one,
+                // or brushing past, must never change what the notch shows.
                 let forward = invertedSwipe ? dx < 0 : dx > 0
-                if !center.isExpanded, center.primary?.kind == .nowPlaying, NowPlayingSource.shared.track != nil {
+                if center.primary?.kind == .nowPlaying, NowPlayingSource.shared.track != nil {
                     forward ? NowPlayingSource.shared.next() : NowPlayingSource.shared.previous()
                 } else if config.swipeToSwitch {
                     center.cyclePrimary(dx < 0 ? 1 : -1)

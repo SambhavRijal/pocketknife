@@ -16,14 +16,15 @@ struct ShelfPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if store.isDraggingFiles {
-                DropZone(hasItems: !store.items.isEmpty)
+                DropZone(hasItems: !store.items.isEmpty).transition(IslandTheme.swapTransition)
             } else if store.items.isEmpty {
                 IslandEmptyState(title: "Nothing on the shelf", detail: emptyDetail, symbol: "tray.and.arrow.down.fill")
+                    .transition(IslandTheme.swapTransition)
             } else {
-                FittedScroll(maxHeight: 200, showsIndicators: true) {
+                FittedScroll(maxHeight: 190) {
                     IslandWrap(spacing: 8) {
                         ForEach(store.items) { item in
-                            ShelfItemView(item: item)
+                            ShelfItemView(item: item).transition(IslandTheme.itemTransition)
                         }
                     }
                 }
@@ -33,12 +34,16 @@ struct ShelfPanel: View {
                     }
                     IslandChip(title: "Clear", symbol: "trash") { store.clear() }
                     Spacer()
-                    Text("\(store.items.count) item\(store.items.count == 1 ? "" : "s") · drag out to use")
+                    Text("\(store.items.count) item\(store.items.count == 1 ? "" : "s")\(IslandTheme.isNarrow ? "" : " · drag out to use")")
+                        .lineLimit(1)
                         .font(IslandTheme.font(.caption))
                         .foregroundStyle(IslandTheme.inkSoft)
+                        .contentTransition(.numericText())
                 }
             }
         }
+        .animation(IslandTheme.shift, value: store.items.map(\.id))
+        .animation(IslandTheme.swap, value: store.isDraggingFiles)
     }
 }
 
@@ -48,16 +53,16 @@ struct DropZone: View {
     @State private var pulse = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .strokeBorder(Color.accentColor.opacity(pulse ? 0.95 : 0.5),
                           style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color.accentColor.opacity(pulse ? 0.16 : 0.08)))
-            .frame(height: 104)
+            .frame(height: 84)
             .overlay(
                 VStack(spacing: 6) {
                     Image(systemName: "tray.and.arrow.down.fill")
-                        .font(IslandTheme.icon(26))
+                        .font(IslandTheme.icon(20))
                         .symbolEffect(.bounce, value: pulse)
                     Text("Drop to keep it on the Shelf")
                         .font(IslandTheme.font(.label))
@@ -83,12 +88,12 @@ struct ShelfItemView: View {
             Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: item.url.path))
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 52, height: 52)
+                .frame(width: 42, height: 42)
             Text(item.url.lastPathComponent)
                 .font(IslandTheme.font(.caption))
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(width: 70)
+                .frame(width: 62)
         }
         .padding(5)
         .islandCard(hovering ? IslandTheme.surfaceHover : IslandTheme.surface, radius: IslandTheme.innerRadius)
@@ -98,13 +103,15 @@ struct ShelfItemView: View {
                     Image(systemName: "xmark.circle.fill").font(IslandTheme.icon(13))
                         .foregroundStyle(IslandTheme.inkSoft)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandPressStyle())
                 .help("Remove from the shelf")
                 .accessibilityLabel("Remove \(item.url.lastPathComponent) from the shelf")
                 .offset(x: 3, y: -3)
+                .transition(IslandTheme.itemTransition)
             }
         }
         .onHover { hovering = $0 }
+        .animation(IslandTheme.hover, value: hovering)
         .onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
         .contextMenu {
             Button("Open") { NSWorkspace.shared.open(item.url) }
@@ -114,7 +121,7 @@ struct ShelfItemView: View {
             Button("Remove from Shelf") { ShelfStore.shared.remove(item) }
         }
         .task(id: item.url) {
-            let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: 52, height: 52),
+            let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: 42, height: 42),
                                                        scale: NSScreen.main?.backingScaleFactor ?? 2,
                                                        representationTypes: .thumbnail)
             if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {

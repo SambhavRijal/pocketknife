@@ -202,13 +202,14 @@ final class IslandCenter {
     var bubbles: [IslandActivity] {
         let mainID = primary?.id
         return Array(ordered.filter {
-            $0.id != mainID && !isShownAsDot($0) && (display($0) == .compact || display($0) == .bubble)
+            $0.id != mainID && $0.id != "shelf.added" && !($0.kind == .shelf && primary?.kind == .shelf) && !isShownAsDot($0) && (display($0) == .compact || display($0) == .bubble)
         }.prefix(2))
     }
 
     /// Everything that can be listed when the island is open.
     var listed: [IslandActivity] {
-        ordered.filter { display($0) != .silent }
+        // "On the shelf" is only the closed island's notice; the shelf's own row has the total.
+        ordered.filter { display($0) != .silent && $0.id != "shelf.added" }
     }
 
     /// Swipes the main spot to the next (1) or previous (-1) activity.
@@ -218,10 +219,6 @@ final class IslandCenter {
         let current = candidates.firstIndex { $0.id == primary?.id } ?? 0
         let next = (current + step + candidates.count) % candidates.count
         pinnedID = candidates[next].id
-    }
-
-    func pin(_ id: String) {
-        pinnedID = id
     }
 
     // MARK: - Companion
@@ -344,18 +341,27 @@ final class IslandCenter {
            let asking = [ExpandedPanel.activities, .agents].first(where: panels.contains) { return asking }
         if config.rememberTab, let last = config.lastPanel, panels.contains(last) { return last }
         if let preferred = config.defaultPanel, panels.contains(preferred) { return preferred }
-        let live: ExpandedPanel? = switch primary?.kind {
+        if let live = primary.map({ Self.panel(for: $0.kind) }), panels.contains(live) { return live }
+        return panels.first ?? .activities
+    }
+
+    /// The tab that is about this kind of activity.
+    static func panel(for kind: ActivityKind) -> ExpandedPanel {
+        switch kind {
         case .nowPlaying: .nowPlaying
         case .timer: .timers
         case .shelf: .shelf
         case .calendar: .calendar
         case .watch: .watch
         case .agents: .agents
-        case nil: nil
         default: .activities
         }
-        if let live, panels.contains(live) { return live }
-        return panels.first ?? .activities
+    }
+
+    /// Opens the island on the tab about this activity.
+    func open(_ activity: IslandActivity, on display: CGDirectDisplayID) {
+        let wanted = Self.panel(for: activity.kind)
+        expand(on: display, panel: availablePanels.contains(wanted) ? wanted : .activities, engaged: true)
     }
 
     /// The short alert with buttons that was showing when the island opened. The open island shows

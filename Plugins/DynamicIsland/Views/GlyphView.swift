@@ -6,10 +6,12 @@ import SwiftUI
 struct GlyphView: View {
     let glyph: IslandGlyph
     var scale: CGFloat = 1
+    /// Draws the short form, where the glyph has one.
+    var isShort = false
 
     var body: some View {
         content
-            .font(.system(size: 13 * scale, weight: .semibold, design: .rounded))
+            .font(.system(size: 12 * scale, weight: .semibold, design: .rounded))
             .lineLimit(1)
     }
 
@@ -19,7 +21,7 @@ struct GlyphView: View {
         case .none:
             EmptyView()
         case .symbol(let name, let color):
-            GlyphSymbol(name: name, color: color, size: 14 * scale)
+            GlyphSymbol(name: name, color: color, size: 12 * scale)
         case .text(let string, let color):
             Text(string)
                 .monospacedDigit()
@@ -33,21 +35,35 @@ struct GlyphView: View {
         case .appIcon(let identifier):
             Image(nsImage: AppIconCache.icon(for: identifier))
                 .resizable()
-                .frame(width: 22 * scale, height: 22 * scale)
+                .frame(width: 16 * scale, height: 16 * scale)
         case .waveform(let color, let playing):
             WaveformView(color: NSColor(IslandTheme.legible(color)), isPlaying: playing)
-                .frame(width: 18 * scale, height: 14 * scale)
+                .frame(width: 16 * scale, height: 11 * scale)
         case .ring(let fraction, let color):
             ring(fraction, color)
         case .bar(let fraction, let color):
             bar(fraction, color)
         case .battery(let fraction, let charging):
             battery(fraction, charging)
+        case .countdown(let date, let color) where isShort:
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(Self.shortTime(date.timeIntervalSince(context.date)))
+                    .monospacedDigit()
+                    .foregroundStyle(color)
+                    .minimumScaleFactor(0.8)
+            }
         case .countdown(let date, let color):
             Text(timerInterval: Date()...max(date, Date()), countsDown: true)
                 .monospacedDigit()
                 .foregroundStyle(color)
                 .minimumScaleFactor(0.85)
+        case .stopwatch(let date, let color) where isShort:
+            TimelineView(.periodic(from: date, by: 1)) { context in
+                Text(Self.shortTime(context.date.timeIntervalSince(date), roundedUp: false))
+                    .monospacedDigit()
+                    .foregroundStyle(color)
+                    .minimumScaleFactor(0.8)
+            }
         case .stopwatch(let date, let color):
             Text(date, style: .timer)
                 .monospacedDigit()
@@ -61,14 +77,15 @@ struct GlyphView: View {
     /// Artwork is round like the record it opens into; with the cover look, and for every other
     /// picture, it's a rounded square.
     private func picture(_ image: NSImage) -> some View {
-        let side = 22 * scale
+        // Leaves an even margin above and below at menu bar height.
+        let side = 16 * scale
         let isRecord = IslandSettings.shared.config.nowPlaying.look == .disc
-            && NowPlayingSource.shared.track?.artwork === image
+            && NowPlayingSource.shared.shownCover === image
         return Image(nsImage: image)
             .resizable()
             .aspectRatio(contentMode: .fill)
             .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: isRecord ? side / 2 : 6 * scale,
+            .clipShape(RoundedRectangle(cornerRadius: isRecord ? side / 2 : 5 * scale,
                                         style: isRecord ? .circular : .continuous))
     }
 
@@ -80,11 +97,11 @@ struct GlyphView: View {
                 .rotationEffect(.degrees(-90))
                 .animation(IslandTheme.shift, value: fraction)
         }
-        .frame(width: 15 * scale, height: 15 * scale)
+        .frame(width: 13 * scale, height: 13 * scale)
     }
 
     private func bar(_ fraction: Double, _ color: Color) -> some View {
-        let width = 56 * scale
+        let width = (isShort ? 28 : 56) * scale
         return ZStack(alignment: .leading) {
             Capsule().fill(IslandTheme.track)
             Capsule().fill(color).frame(width: width * CGFloat(max(0, min(1, fraction))))
@@ -99,9 +116,18 @@ struct GlyphView: View {
             Text("\(Int((fraction * 100).rounded()))%")
                 .monospacedDigit()
                 .minimumScaleFactor(0.85)
-            Image(systemName: Self.batterySymbol(fraction, charging))
+            if !isShort { Image(systemName: Self.batterySymbol(fraction, charging)) }
         }
         .foregroundStyle(color)
+    }
+
+    /// "45s", "25m", "1h40", "12h".
+    static func shortTime(_ seconds: Double, roundedUp: Bool = true) -> String {
+        let left = max(0, Int(seconds.rounded(roundedUp ? .up : .down)))
+        if left < 60 { return "\(left)s" }
+        let minutes = (left + (roundedUp ? 59 : 0)) / 60
+        if minutes < 100 { return "\(minutes)m" }
+        return minutes < 600 ? "\(minutes / 60)h\(String(format: "%02d", minutes % 60))" : "\(minutes / 60)h"
     }
 
     static func batterySymbol(_ fraction: Double, _ charging: Bool) -> String {
@@ -116,7 +142,7 @@ struct GlyphView: View {
     }
 }
 
-/// A symbol that bounces when it changes. A question's raised hand pulses twice when it arrives,
+/// A symbol that bounces when it changes. A question's raised hand bounces twice when it arrives,
 /// then holds still: it waits, it doesn't nag.
 private struct GlyphSymbol: View {
     let name: String
@@ -130,7 +156,7 @@ private struct GlyphSymbol: View {
             .foregroundStyle(color)
             .contentTransition(.symbolEffect(.replace))
             .symbolEffect(.bounce, value: IslandTheme.reduceMotion ? "" : name)
-            .symbolEffect(.pulse, options: .repeat(2), value: arrivals)
+            .symbolEffect(.bounce, options: .repeat(2), value: arrivals)
             .onAppear {
                 if name.hasPrefix("hand.raised"), !IslandTheme.reduceMotion { arrivals += 1 }
             }

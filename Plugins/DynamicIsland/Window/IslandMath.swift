@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// The island's sizing rules as plain numbers, with no views or system calls, so they can be
-/// checked on their own. `tools/test_island_layout.py` holds the same rules; change both together.
+/// checked on their own.
 ///
 /// "Room" is the free part of the menu bar beside the notch (or beside the screen's centre on a
 /// display without one), up to the nearest app menu or menu bar icon.
@@ -26,6 +26,8 @@ enum IslandMath {
     static let innerPadding: CGFloat = 4
     /// The camera and microphone dots' fixed place beside the notch.
     static let dotSlot: CGFloat = 19
+    /// The same place when a glyph needs the rest of the wing.
+    static let tightDotSlot: CGFloat = 13
     static let bubbleGap: CGFloat = 6
     static let bubbleSpacing: CGFloat = 5
     static let idlePillWidth: CGFloat = 64
@@ -56,25 +58,34 @@ enum IslandMath {
         var rightWing: CGFloat = 0
         var dotsOnRight = false
         var dotsOnLeft = false
+        /// How wide the dots' place is.
+        var dotWidth: CGFloat = dotSlot
         var shoulder: CGFloat = 0
 
         var isEmpty: Bool { leftWing == 0 && rightWing == 0 }
     }
 
-    /// Fits the dots and both glyphs beside the notch. The dots get their space first; a glyph
-    /// that doesn't fit is left out, never squashed.
+    /// Fits the dots and both glyphs beside the notch. The dots go next to the left glyph if they
+    /// fit there, so they never push out the time or the pause sign on the right. Without that
+    /// room they get their space first; a glyph that doesn't fit is left out, never squashed.
     static func compact(leading: CGFloat, trailing: CGFloat, dots: Bool, room: Room) -> Compact {
         var fit = Compact()
         let shoulder = min(6, max(0, room.smaller - iconGap))
         let leftLimit = max(0, room.left - iconGap - shoulder)
         let rightLimit = max(0, room.right - iconGap - shoulder)
 
-        fit.dotsOnRight = dots && dotSlot <= rightLimit
-        fit.dotsOnLeft = dots && !fit.dotsOnRight && dotSlot <= leftLimit
+        let beside = leftLimit - outerPadding - leading
+        if dots, leading > 0, beside >= tightDotSlot {
+            fit.dotsOnLeft = true
+            fit.dotWidth = min(dotSlot, beside)
+        } else {
+            fit.dotsOnRight = dots && dotSlot <= rightLimit
+            fit.dotsOnLeft = dots && !fit.dotsOnRight && dotSlot <= leftLimit
+        }
 
         func wing(_ glyph: CGFloat, _ hasDots: Bool) -> CGFloat {
-            if glyph <= 0 { return hasDots ? dotSlot : 0 }
-            return outerPadding + glyph + (hasDots ? dotSlot : innerPadding)
+            if glyph <= 0 { return hasDots ? fit.dotWidth : 0 }
+            return outerPadding + glyph + (hasDots ? fit.dotWidth : innerPadding)
         }
         if wing(leading, fit.dotsOnLeft) <= leftLimit { fit.leading = leading }
         if wing(trailing, fit.dotsOnRight) <= rightLimit { fit.trailing = trailing }

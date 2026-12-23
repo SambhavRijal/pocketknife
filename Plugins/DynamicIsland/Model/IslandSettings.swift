@@ -13,6 +13,9 @@ final class IslandSettings {
     /// Set once the v2 defaults (smooth motion, all displays) have been applied to old settings.
     private static let migrationKey = "island.migratedV2"
 
+    /// Set once saved widths have been replaced by the width of the smaller design.
+    private static let sizeKey = "island.migratedV3"
+
     var config: IslandConfig {
         didSet {
             guard config != oldValue else { return }
@@ -36,10 +39,16 @@ final class IslandSettings {
                 if migrated.displays == .builtIn { migrated.displays = .all }
                 UserDefaults.standard.set(true, forKey: Self.migrationKey)
             }
+            if !UserDefaults.standard.bool(forKey: Self.sizeKey) {
+                // Text and buttons got smaller; an old width would leave them lost in empty space.
+                migrated.openWidth = IslandConfig().openWidth
+                UserDefaults.standard.set(true, forKey: Self.sizeKey)
+            }
             config = migrated
             if migrated != saved { save() }
         } else {
             UserDefaults.standard.set(true, forKey: Self.migrationKey)
+            UserDefaults.standard.set(true, forKey: Self.sizeKey)
             config = .preset(.minimal)
         }
     }

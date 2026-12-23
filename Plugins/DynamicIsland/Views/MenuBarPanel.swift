@@ -133,6 +133,7 @@ struct MenuBarPanel: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(IslandTheme.shift, value: extras == nil)
             .task { await load() }
     }
 
@@ -148,12 +149,12 @@ struct MenuBarPanel: View {
                 IslandEmptyState(title: "No icons found", detail: "Icons in your menu bar show up here.",
                                  symbol: "menubar.rectangle")
             } else {
-                MenuExtraList(extras: extras)
+                MenuExtraList(extras: extras).transition(IslandTheme.swapTransition)
             }
         } else {
             ProgressView()
                 .controlSize(.small)
-                .frame(maxWidth: .infinity, minHeight: 72)
+                .frame(maxWidth: .infinity, minHeight: 56)
                 .accessibilityLabel("Looking for icons")
         }
     }
@@ -203,7 +204,7 @@ private struct MenuExtraList: View {
 private struct MenuExtraGroup: View {
     let title: String
     let extras: [MenuExtra]
-    private let columns = [GridItem(.adaptive(minimum: 76), spacing: IslandTheme.rowSpacing)]
+    private let columns = [GridItem(.adaptive(minimum: 68), spacing: IslandTheme.rowSpacing)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: IslandTheme.rowSpacing) {
@@ -227,7 +228,7 @@ private struct MenuExtraTile: View {
             VStack(spacing: IslandTheme.spaceXS) {
                 Image(nsImage: AppIconCache.icon(for: extra.appPath ?? ""))
                     .resizable()
-                    .frame(width: 26, height: 26)
+                    .frame(width: 22, height: 22)
                 Text(extra.name)
                     .font(IslandTheme.font(.caption))
                     .foregroundStyle(IslandTheme.ink)

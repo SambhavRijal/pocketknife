@@ -18,6 +18,7 @@ struct IslandChip: View {
     let title: String
     var symbol: String?
     var prominent = false
+    var padding: CGFloat = 10
     let action: @MainActor () -> Void
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
@@ -25,13 +26,13 @@ struct IslandChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if let symbol { Image(systemName: symbol).symbolRenderingMode(.hierarchical) }
+                if let symbol { Image(systemName: symbol).symbolRenderingMode(.monochrome) }
                 Text(title).lineLimit(1)
             }
             .font(IslandTheme.font(.label))
             .fixedSize()
-            .padding(.horizontal, IslandTheme.spaceM)
-            .frame(minHeight: 30)
+            .padding(.horizontal, padding)
+            .frame(minHeight: IslandTheme.button)
             .background(Capsule().fill(fill))
             .foregroundStyle(prominent ? Color.black : IslandTheme.ink)
             .contentShape(Capsule())
@@ -51,10 +52,10 @@ struct IslandChip: View {
 /// A round button with only a symbol. `help` is its tooltip and its VoiceOver name.
 struct IslandIconButton: View {
     let symbol: String
-    var size: CGFloat = 14
+    var size: CGFloat = 12
     var help: String = ""
-    /// The clickable square; never under 30.
-    var box: CGFloat = 30
+    /// The clickable square; never under `IslandTheme.button`.
+    var box: CGFloat = IslandTheme.button
     var tint: Color = IslandTheme.ink
     /// Colour of the circle behind it; nil = only on hover.
     var fill: Color?
@@ -67,7 +68,7 @@ struct IslandIconButton: View {
                 .font(IslandTheme.icon(size))
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: max(30, box), height: max(30, box))
+                .frame(width: max(IslandTheme.button, box), height: max(IslandTheme.button, box))
                 .background(Circle().fill(background))
                 .contentShape(Circle())
         }
@@ -91,10 +92,10 @@ struct IslandRowIcon: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(IslandTheme.icon(14))
+            .font(IslandTheme.icon(12))
             .symbolRenderingMode(.hierarchical)
             .foregroundStyle(tint)
-            .frame(width: 30, height: 30)
+            .frame(width: IslandTheme.rowIcon, height: IslandTheme.rowIcon)
             .background(Circle().fill(tint.opacity(0.18)))
             .accessibilityHidden(true)
     }
@@ -112,9 +113,9 @@ extension View {
     /// The look of a place to type.
     func islandField() -> some View {
         padding(.horizontal, IslandTheme.spaceM)
-            .padding(.vertical, 7)
-            .frame(minHeight: 32)
-            .islandCard(IslandTheme.surfaceHover, radius: 16)
+            .padding(.vertical, 6)
+            .frame(minHeight: 28)
+            .islandCard(IslandTheme.surfaceHover, radius: 14)
     }
 }
 
@@ -178,6 +179,8 @@ struct FittedScroll<Content: View>: View {
     var showsIndicators = false
     @ViewBuilder let content: Content
     @State private var contentHeight: CGFloat?
+    @State private var isAtEnd = true
+    @Namespace private var space
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: showsIndicators) {
@@ -188,9 +191,25 @@ struct FittedScroll<Content: View>: View {
                 } action: { height in
                     contentHeight = height
                 }
+                .onGeometryChange(for: Bool.self) { [space, maxHeight] proxy in
+                    proxy.frame(in: .named(space)).maxY <= maxHeight + 4
+                } action: { atEnd in
+                    isAtEnd = atEnd
+                }
         }
+        .coordinateSpace(.named(space))
         .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.top)
         .frame(height: min(contentHeight ?? maxHeight, maxHeight))
+        // Fades out while there's more below, instead of cutting a row in half.
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(isAtEnd ? 1 : 0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 18)
+            }
+        }
+        .animation(IslandTheme.hover, value: isAtEnd)
     }
 }
 
@@ -208,10 +227,7 @@ struct IslandEmptyState: View {
     var action: Action?
 
     /// Beside the text, the button would squeeze it into a thin column.
-    private var isNarrow: Bool {
-        let config = IslandSettings.shared.config
-        return config.openWidth / max(1, config.textScale) < 400
-    }
+    private var isNarrow: Bool { IslandTheme.isNarrow }
 
     @ViewBuilder
     private var button: some View {
@@ -221,12 +237,12 @@ struct IslandEmptyState: View {
     var body: some View {
         HStack(spacing: IslandTheme.spaceM) {
             if IslandSettings.shared.config.companion {
-                CompanionView(mood: .idle, size: 40, still: true)
+                CompanionView(mood: .idle, size: 32, still: true)
             } else {
                 Image(systemName: symbol)
-                    .font(IslandTheme.icon(24))
+                    .font(IslandTheme.icon(20))
                     .foregroundStyle(IslandTheme.inkSoft)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 32, height: 32)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -243,7 +259,7 @@ struct IslandEmptyState: View {
             Spacer(minLength: IslandTheme.spaceS)
             if !isNarrow { button }
         }
-        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
     }
 }
 

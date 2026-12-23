@@ -6,19 +6,23 @@ import SwiftUI
 /// macOS shows its green camera light the whole time.
 struct MirrorPanel: View {
     var body: some View {
-        if IslandCenter.shared.isEngaged {
-            mirror
-        } else {
-            IslandEmptyState(title: "Mirror", detail: "The camera stays off until you start it.", symbol: "camera.fill",
-                             action: .init(title: "Start", symbol: "camera.fill") { IslandCenter.shared.engage() })
+        Group {
+            if IslandCenter.shared.isEngaged {
+                mirror.transition(IslandTheme.swapTransition)
+            } else {
+                IslandEmptyState(title: "Mirror", detail: "The camera stays off until you start it.", symbol: "camera.fill",
+                                 action: .init(title: "Start", symbol: "camera.fill") { IslandCenter.shared.engage() })
+                    .transition(IslandTheme.swapTransition)
+            }
         }
+        .animation(IslandTheme.shift, value: IslandCenter.shared.isEngaged)
     }
 
     private var mirror: some View {
         CameraPreview()
-            .frame(height: 210)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
+            .frame(height: 190)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
             .overlay(alignment: .bottomLeading) {
                 Label("Mirror", systemImage: "camera.fill")
                     .font(IslandTheme.font(.caption))

@@ -50,6 +50,10 @@ final class NowPlayingSource: IslandSource {
     @ObservationIgnored private var payload: [String: Any] = [:]
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var hideTask: Task<Void, Never>?
+    @ObservationIgnored private var emptyTask: Task<Void, Never>?
+    @ObservationIgnored private var coverTask: Task<Void, Never>?
+    /// The cover the closed island shows.
+    @ObservationIgnored private(set) var shownCover: NSImage?
     @ObservationIgnored private var lastArtworkKey = ""
     @ObservationIgnored private var helperFailures = 0
     @ObservationIgnored private var player: String? // "Music" or "Spotify" for the fallback
@@ -78,6 +82,11 @@ final class NowPlayingSource: IslandSource {
         for observer in observers { distributed.removeObserver(observer) }
         observers = []
         hideTask?.cancel()
+        emptyTask?.cancel()
+        emptyTask = nil
+        coverTask?.cancel()
+        coverTask = nil
+        shownCover = nil
         payload = [:]
         helperFailures = 0
         buffer = Data()
@@ -169,9 +178,19 @@ final class NowPlayingSource: IslandSource {
     private func applyAdapterPayload() {
         let p = payload
         guard let title = p["title"] as? String, !title.isEmpty else {
-            setTrack(nil)
+            // Players report nothing for a moment between two songs. Wait before believing it, or
+            // the island would show something else and then switch back.
+            guard track != nil, emptyTask == nil else { return }
+            emptyTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2.5))
+                guard !Task.isCancelled else { return }
+                self?.emptyTask = nil
+                self?.setTrack(nil)
+            }
             return
         }
+        emptyTask?.cancel()
+        emptyTask = nil
         let bundleID = (p["parentApplicationBundleIdentifier"] as? String) ?? (p["bundleIdentifier"] as? String)
         if let bundleID, IslandSettings.shared.config.nowPlaying.ignoredApps.contains(bundleID) {
             setTrack(nil)
@@ -320,15 +339,38 @@ final class NowPlayingSource: IslandSource {
     private func publish() {
         hideTask?.cancel()
         guard let track else {
+            coverTask?.cancel()
+            coverTask = nil
+            shownCover = nil
             IslandCenter.shared.end(kind: .nowPlaying)
             return
         }
         let options = IslandSettings.shared.config.nowPlaying
-        let leading: IslandGlyph = options.showArtwork && track.artwork != nil
-            ? .image(track.artwork!)
-            : .symbol("music.note", track.tint)
-        let trailing: IslandGlyph = options.waveform == .off
-            ? .symbol(track.isPlaying ? "play.fill" : "pause.fill", .white)
+        var leading: IslandGlyph = .symbol("music.note", IslandTheme.legible(track.tint))
+        if options.showArtwork {
+            if let artwork = track.artwork {
+                coverTask?.cancel()
+                coverTask = nil
+                shownCover = artwork
+                leading = .image(artwork)
+            } else if let shownCover {
+                // The new cover comes a moment after the song: keep the last one until then.
+                // One wait, however often the player reports meanwhile.
+                leading = .image(shownCover)
+                if coverTask == nil {
+                    coverTask = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        guard !Task.isCancelled, let self else { return }
+                        self.coverTask = nil
+                        self.shownCover = nil
+                        self.publish()
+                    }
+                }
+            }
+        }
+        // Paused is a pause sign: four still bars don't say anything.
+        let trailing: IslandGlyph = options.waveform == .off || !track.isPlaying
+            ? .symbol(track.isPlaying ? "play.fill" : "pause.fill", IslandTheme.ink)
             : .waveform(options.waveform == .tinted ? track.tint : .white, track.isPlaying)
         IslandCenter.shared.show(IslandActivity(
             kind: .nowPlaying, leading: leading, trailing: trailing,

@@ -487,7 +487,7 @@ struct IslandConfig: Codable, Equatable {
     /// Kept only so older saved settings still decode; `openWidth` is what's used.
     var expandedWidth: ExpandedWidth = .medium
     /// Width of the open island, in points.
-    var openWidth: Double = 460
+    var openWidth: Double = 370
     /// Minimum height of the open island; 0 = fit the content.
     var openMinHeight: Double = 0
     /// Size of the floating pill and its bubbles (1 = default).
@@ -645,7 +645,7 @@ struct IslandConfig: Codable, Equatable {
         func limit(_ value: inout Double, _ range: ClosedRange<Double>) {
             value = value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : range.lowerBound
         }
-        limit(&openWidth, 360...700); limit(&openMinHeight, 0...360)
+        limit(&openWidth, 300...600); limit(&openMinHeight, 0...360)
         limit(&pillSize, 0.7...1.8); limit(&pillExtraWidth, 0...200)
         limit(&smallNotchWidth, 80...320); limit(&smallNotchHeight, 20...44)
         limit(&textScale, 0.85...1.4); limit(&hoverDelay, 0...1); limit(&closeDelay, 0...2)

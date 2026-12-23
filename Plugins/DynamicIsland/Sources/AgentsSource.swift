@@ -147,12 +147,15 @@ final class AgentsSource: IslandSource {
         }
         wasOpen = Set(sessions.filter(\.isTurnOpen).map(\.id))
 
-        let busy = sessions.filter { $0.isWorking(at: now) }
+        // Once it shows it stays through a quiet spell, such as a long build, so the icon doesn't
+        // come and go. The Agents tab says how long each one has been quiet.
+        let busy = sessions.filter { $0.isTurnOpen && now.timeIntervalSince($0.lastActivity) < 600 }
         if let first = busy.first {
             let title = busy.count == 1 ? "\(first.tool.title) is working in \(first.project)" : "\(busy.count) agents working"
             IslandCenter.shared.show(IslandActivity(
                 id: "agents", kind: .agents, leading: .symbol(first.tool.symbol, first.tool.color),
-                trailing: busy.count > 1 ? .text("\(busy.count)", first.tool.color) : .waveform(first.tool.color, true),
+                // Not the moving bars: those mean music.
+                trailing: .symbol("ellipsis", first.tool.color),
                 title: title, subtitle: "\(Self.short(tokensToday)) tokens today"))
         } else {
             IslandCenter.shared.end(id: "agents")
@@ -245,7 +248,7 @@ final class AgentLogScanner: @unchecked Sendable {
             }
         }
 
-        return AgentReport(sessions: sessions.values.filter { $0.replies > 0 || $0.tokens > 0 || $0.isWorking },
+        return AgentReport(sessions: sessions.values.filter { $0.tokens > 0 || $0.isWorking },
                            hourly: hourly, isPartial: isPartial)
     }
 

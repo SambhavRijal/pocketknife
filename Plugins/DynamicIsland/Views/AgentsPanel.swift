@@ -49,7 +49,8 @@ private struct AgentsSummary: View {
             }
             .frame(minWidth: 100, maxWidth: 200)
         }
-        .frame(minHeight: 88, alignment: .top)
+        .frame(maxHeight: 62, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The colour of the agent that used the most today.
@@ -119,7 +120,7 @@ private struct AgentsSplitBar: View {
             }
         }
         .frame(maxWidth: 180)
-        .frame(height: 6)
+        .frame(height: 5)
         .accessibilityHidden(true)
     }
 
@@ -137,7 +138,7 @@ private struct AgentsHourChart: View {
     let tint: Color
     @State private var pointed: Int?
 
-    private static let height: CGFloat = 52
+    private static let height: CGFloat = 40
 
     var body: some View {
         VStack(alignment: .leading, spacing: IslandTheme.spaceXS) {
@@ -272,12 +273,17 @@ private struct AgentSessionRow: View {
             }
             .lineLimit(1)
             Spacer(minLength: IslandTheme.spaceS)
-            Text(tokens)
-                .font(IslandTheme.font(.detail).monospacedDigit())
-                .foregroundStyle(IslandTheme.inkSoft)
-            folderButton
+            // The button takes the number's place, so the number can sit at the edge.
+            ZStack(alignment: .trailing) {
+                Text(tokens)
+                    .font(IslandTheme.font(.detail).monospacedDigit())
+                    .foregroundStyle(IslandTheme.inkSoft)
+                    .padding(.trailing, 6)
+                    .opacity(hovering && session.cwd != nil ? 0 : 1)
+                folderButton
+            }
         }
-        .padding(.leading, 10)
+        .padding(.leading, 8)
         .padding(.trailing, 6)
         .frame(minHeight: IslandTheme.rowHeight)
         .islandCard(hovering ? IslandTheme.surfaceHover : IslandTheme.surface)
@@ -292,10 +298,9 @@ private struct AgentSessionRow: View {
         }
     }
 
-    /// Its place is kept while it's hidden, so the numbers never move.
     private var folderButton: some View {
         let isShown = hovering && session.cwd != nil
-        return IslandIconButton(symbol: "folder", size: 13, help: "Open the project folder") {
+        return IslandIconButton(symbol: "folder", size: 12, help: "Open the project folder") {
             AgentsSource.shared.open(session)
         }
         .opacity(isShown ? 1 : 0)

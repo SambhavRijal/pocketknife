@@ -23,20 +23,28 @@ enum IslandGlyph: Equatable {
     case stopwatch(Date, Color)
     case dot(Color)
 
+    /// Width of its short form ("25m", "90%", a short bar), for a tight spot beside the notch.
+    var shortWidth: CGFloat? {
+        switch self {
+        case .countdown, .stopwatch, .battery, .bar: 30
+        default: nil
+        }
+    }
+
     /// Width it wants beside the notch, before text scaling.
     var preferredWidth: CGFloat {
         switch self {
         case .none: 0
         case .bar: 64
-        case .text(let string, _): min(104, max(26, CGFloat(string.count) * 7.8))
+        case .text(let string, _): min(104, max(26, CGFloat(string.count) * 7))
         // As wide as the time left needs, so it still fits beside a notch with icons close by.
         case .countdown(let date, _):
             switch date.timeIntervalSinceNow {
-            case ..<600: 34
-            case ..<3600: 37
-            default: 56
+            case ..<600: 31
+            case ..<3600: 35
+            default: 50
             }
-        case .stopwatch: 56
+        case .stopwatch: 50
         case .battery: 58
         default: 26
         }
