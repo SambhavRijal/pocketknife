@@ -2,16 +2,26 @@ import AVFoundation
 import SwiftUI
 
 /// A mirror in the notch: check your hair before the call. The camera runs only while this
-/// panel is showing, and macOS shows its green camera light the whole time.
+/// panel is showing and only once you've really clicked: brushing the notch never starts it.
+/// macOS shows its green camera light the whole time.
 struct MirrorPanel: View {
     var body: some View {
+        if IslandCenter.shared.isEngaged {
+            mirror
+        } else {
+            IslandEmptyState(title: "Mirror", detail: "The camera stays off until you start it.", symbol: "camera.fill",
+                             action: .init(title: "Start", symbol: "camera.fill") { IslandCenter.shared.engage() })
+        }
+    }
+
+    private var mirror: some View {
         CameraPreview()
             .frame(height: 210)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
             .overlay(alignment: .bottomLeading) {
                 Label("Mirror", systemImage: "camera.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(IslandTheme.font(.caption))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(Capsule().fill(.black.opacity(0.45)))

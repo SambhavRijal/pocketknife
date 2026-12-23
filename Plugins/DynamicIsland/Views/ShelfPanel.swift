@@ -1,0 +1,125 @@
+import AppKit
+import QuickLookThumbnailing
+import SwiftUI
+
+/// Files waiting to be dragged out somewhere else.
+struct ShelfPanel: View {
+    private var store: ShelfStore { .shared }
+    private var options: ShelfOptions { IslandSettings.shared.config.shelf }
+
+    private var emptyDetail: String {
+        let hours = Int(options.keepHours)
+        return hours > 0 ? "Drop files here. They stay for \(hours) \(hours == 1 ? "hour" : "hours")."
+            : "Drop files here. They stay until Pocketknife quits."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if store.isDraggingFiles {
+                DropZone(hasItems: !store.items.isEmpty)
+            } else if store.items.isEmpty {
+                IslandEmptyState(title: "Nothing on the shelf", detail: emptyDetail, symbol: "tray.and.arrow.down.fill")
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(store.items) { item in
+                            ShelfItemView(item: item)
+                        }
+                    }
+                }
+                HStack(spacing: 6) {
+                    if options.airDrop {
+                        IslandChip(title: "AirDrop", symbol: "square.and.arrow.up") { store.airDrop(store.items) }
+                    }
+                    IslandChip(title: "Clear", symbol: "trash") { store.clear() }
+                    Spacer()
+                    Text("\(store.items.count) item\(store.items.count == 1 ? "" : "s") · drag out to use")
+                        .font(IslandTheme.font(.caption))
+                        .foregroundStyle(IslandTheme.inkSoft)
+                }
+            }
+        }
+    }
+}
+
+/// Shown while files are dragged anywhere on screen: the island has opened to catch them.
+struct DropZone: View {
+    let hasItems: Bool
+    @State private var pulse = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(Color.accentColor.opacity(pulse ? 0.95 : 0.5),
+                          style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.accentColor.opacity(pulse ? 0.16 : 0.08)))
+            .frame(height: 104)
+            .overlay(
+                VStack(spacing: 6) {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(IslandTheme.icon(26))
+                        .symbolEffect(.bounce, value: pulse)
+                    Text("Drop to keep it on the Shelf")
+                        .font(IslandTheme.font(.label))
+                    Text(hasItems ? "Adds to what's already there" : "Drag it back out whenever you need it")
+                        .font(IslandTheme.font(.caption))
+                        .foregroundStyle(IslandTheme.inkSoft)
+                }
+            )
+            .onAppear {
+                guard !IslandTheme.reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
+            }
+    }
+}
+
+struct ShelfItemView: View {
+    let item: ShelfItem
+    @State private var thumbnail: NSImage?
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: item.url.path))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 52, height: 52)
+            Text(item.url.lastPathComponent)
+                .font(IslandTheme.font(.caption))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 70)
+        }
+        .padding(5)
+        .islandCard(hovering ? IslandTheme.surfaceHover : IslandTheme.surface, radius: IslandTheme.innerRadius)
+        .overlay(alignment: .topTrailing) {
+            if hovering {
+                Button { ShelfStore.shared.remove(item) } label: {
+                    Image(systemName: "xmark.circle.fill").font(IslandTheme.icon(13))
+                        .foregroundStyle(IslandTheme.inkSoft)
+                }
+                .buttonStyle(.plain)
+                .help("Remove from the shelf")
+                .accessibilityLabel("Remove \(item.url.lastPathComponent) from the shelf")
+                .offset(x: 3, y: -3)
+            }
+        }
+        .onHover { hovering = $0 }
+        .onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
+        .contextMenu {
+            Button("Open") { NSWorkspace.shared.open(item.url) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+            Button("AirDrop") { ShelfStore.shared.airDrop([item]) }
+            Divider()
+            Button("Remove from Shelf") { ShelfStore.shared.remove(item) }
+        }
+        .task(id: item.url) {
+            let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: 52, height: 52),
+                                                       scale: NSScreen.main?.backingScaleFactor ?? 2,
+                                                       representationTypes: .thumbnail)
+            if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                thumbnail = rep.nsImage
+            }
+        }
+    }
+}

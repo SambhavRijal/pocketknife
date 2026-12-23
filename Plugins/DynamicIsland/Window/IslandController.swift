@@ -25,6 +25,7 @@ final class IslandController {
     private var shortcutsRegistered = false
     private var fullScreenTask: Task<Void, Never>?
     private var rebuildTask: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
     private var magnetMonitors: [Any] = []
 
     private var config: IslandConfig { IslandSettings.shared.config }
@@ -46,7 +47,7 @@ final class IslandController {
         },
         Entry(source: PowerSource.shared) { $0[.charging].isOn || $0[.lowBattery].isOn || $0.rest == .battery },
         Entry(source: BluetoothSource.shared) { $0[.bluetooth].isOn },
-        Entry(source: PrivacySource.shared) { $0[.microphone].isOn || $0[.camera].isOn },
+        Entry(source: PrivacySource.shared) { $0[.microphone].isOn || $0[.camera].isOn || $0.privacyDots },
         Entry(source: TimerSource.shared) { $0[.timer].isOn },
         Entry(source: CalendarSource.shared) { $0[.calendar].isOn },
         Entry(source: ShelfStore.shared) { $0[.shelf].isOn },
@@ -59,6 +60,7 @@ final class IslandController {
         Entry(source: ScreenshotSource.shared) { $0[.screenshot].isOn },
         Entry(source: WatchSource.shared) { $0[.watch].isOn },
         Entry(source: AgentsSource.shared) { $0[.agents].isOn },
+        Entry(source: AskSource.shared) { $0.inbox.askInIsland },
     ]
 
     private func applySources() {
@@ -105,6 +107,8 @@ final class IslandController {
         observers = []
         fullScreenTask?.cancel()
         rebuildTask?.cancel()
+        settleTask?.cancel()
+        MenuBarSpace.shared.stop()
         removeOutsideClickMonitor()
         stopMagnet()
         KeyboardShortcuts.disable(KeyboardShortcuts.Name.islandShortcuts)
@@ -159,8 +163,10 @@ final class IslandController {
         guard isRunning, config.enabled else {
             for window in windows.values { window.close() }
             windows = [:]
+            MenuBarSpace.shared.stop()
             return
         }
+        defer { refreshMenuBarSpace() }
         var keep = Set<CGDirectDisplayID>()
         for screen in targetScreens() {
             let style = style(for: screen)
@@ -180,6 +186,41 @@ final class IslandController {
         if case .expanded(let id) = IslandCenter.shared.state, windows[id] == nil {
             IslandCenter.shared.collapse()
         }
+    }
+
+    // MARK: - Menu bar space
+
+    /// The menu bars to keep clear of. Empty when that's switched off, so nothing is measured.
+    var menuBars: [MenuBarSpace.Bar] {
+        guard isRunning, config.enabled, config.avoidMenuBarIcons else { return [] }
+        return windows.values.filter { $0.model.style != .standAside }.map { window in
+            let geometry = window.model.geometry
+            return MenuBarSpace.Bar(id: window.displayID, bounds: CGDisplayBounds(window.displayID),
+                                    notchMin: geometry.notchMidX - geometry.notchWidth / 2,
+                                    notchMax: geometry.notchMidX + geometry.notchWidth / 2,
+                                    height: geometry.barHeight)
+        }
+    }
+
+    private func refreshMenuBarSpace(after delay: Double = 0) {
+        guard !menuBars.isEmpty else { return MenuBarSpace.shared.stop() }
+        MenuBarSpace.shared.refresh(after: delay)
+    }
+
+    /// A separate wait, so an app switch in the meantime doesn't cut it short.
+    private func measureOnceSettled() {
+        settleTask?.cancel()
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.refreshMenuBarSpace()
+        }
+    }
+
+    /// Something is about to make the island bigger: check quickly whether an icon moved closer.
+    func islandWillGrow() {
+        guard !menuBars.isEmpty else { return }
+        MenuBarSpace.shared.refreshIconsIfStale()
     }
 
     // MARK: - Magnet
@@ -218,13 +259,18 @@ final class IslandController {
         for (id, window) in windows {
             let frame = window.model.geometry.screenFrame
             guard frame.contains(pointer) || abs(pointer.y - frame.maxY) < 2 else { continue }
-            let anchor = CGPoint(x: frame.midX, y: frame.maxY - window.model.geometry.barHeight / 2)
+            let anchor = CGPoint(x: window.model.geometry.notchMidX,
+                                 y: frame.maxY - window.model.geometry.barHeight / 2)
             let distance = hypot(pointer.x - anchor.x, (pointer.y - anchor.y) * 1.6)
             let reach: Double = 190
             let value = max(0, 1 - distance / reach)
             let stepped = (value * 8).rounded() / 8
-            if stepped > 0 { next[id] = stepped }
+            guard stepped > 0 else { continue }
+            // Aiming for an icon or a menu, not for the island: stay still.
+            if IslandLayout(display: window.model).isPastFreeSpace(screenPoint: pointer) { continue }
+            next[id] = stepped
         }
+        if IslandCenter.shared.pull.isEmpty, !next.isEmpty { islandWillGrow() }
         if next != IslandCenter.shared.pull { IslandCenter.shared.pull = next }
     }
 
@@ -269,10 +315,16 @@ final class IslandController {
         }
         add(workspace, NSWorkspace.activeSpaceDidChangeNotification) { [weak self] in
             self?.scheduleFullScreenCheck()
+            self?.refreshMenuBarSpace(after: 0.4)
+        }
+        // Apps add and remove their menu bar icons a moment after they start or quit.
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            add(workspace, name) { [weak self] in self?.measureOnceSettled() }
         }
         add(workspace, NSWorkspace.didActivateApplicationNotification) { [weak self] in
             guard let self else { return }
             self.scheduleFullScreenCheck()
+            self.refreshMenuBarSpace(after: 0.3)
             if self.config.displays == .active { self.scheduleRebuild(after: 0.1) }
         }
     }
@@ -293,33 +345,56 @@ final class IslandController {
         }
     }
 
-    /// Displays where the frontmost app has a window covering the whole display. Reads only
-    /// window bounds, which needs no permission.
+    /// Displays whose top normal window covers the whole display, whichever app owns it, or
+    /// everything below the camera housing. Reads only window bounds, which needs no permission.
     private static func fullScreenDisplays() -> Set<CGDirectDisplayID> {
-        guard let front = NSWorkspace.shared.frontmostApplication,
-              let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                     kCGNullWindowID) as? [[String: Any]]
         else { return [] }
+        // Front to back, normal windows only.
+        let windows = info.compactMap { window -> CGRect? in
+            guard (window[kCGWindowLayer as String] as? Int) == 0,
+                  ((window[kCGWindowAlpha as String] as? Double) ?? 1) > 0.01,
+                  let dict = window[kCGWindowBounds as String] as? NSDictionary
+            else { return nil }
+            return CGRect(dictionaryRepresentation: dict as CFDictionary)
+        }
         var result = Set<CGDirectDisplayID>()
         for screen in NSScreen.screens {
             let id = screen.displayID
             let bounds = CGDisplayBounds(id)
-            let covered = info.contains { window in
-                guard (window[kCGWindowOwnerPID as String] as? pid_t) == front.processIdentifier,
-                      (window[kCGWindowLayer as String] as? Int) == 0,
-                      let dict = window[kCGWindowBounds as String] as? NSDictionary,
-                      let rect = CGRect(dictionaryRepresentation: dict as CFDictionary)
-                else { return false }
-                return rect.equalTo(bounds)
+            // Helper windows can be tiny, so the top window is the first of a real size here.
+            let top = windows.first { rect in
+                bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) && rect.width > 100 && rect.height > 100
             }
-            if covered { result.insert(id) }
+            guard let top else { continue }
+            let housing = screen.safeAreaInsets.top
+            let fillsWidth = abs(top.minX - bounds.minX) < 1 && abs(top.width - bounds.width) < 1
+            let startsAtTop = abs(top.minY - bounds.minY) < 1
+            // A zoomed window can also start right below the housing, but then the menu bar shows.
+            let startsBelowHousing = housing > 0 && abs(top.minY - bounds.minY - housing) < 1
+            guard fillsWidth, startsAtTop || startsBelowHousing, abs(top.maxY - bounds.maxY) < 1 else { continue }
+            if startsBelowHousing, menuBarIsShowing(on: bounds, in: info) { continue }
+            result.insert(id)
         }
         return result
+    }
+
+    /// Whether the display shows menu bar icons right now.
+    private static func menuBarIsShowing(on bounds: CGRect, in info: [[String: Any]]) -> Bool {
+        let level = Int(CGWindowLevelForKey(.statusWindow))
+        return info.contains { window in
+            guard (window[kCGWindowLayer as String] as? Int) == level,
+                  let dict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: dict as CFDictionary) else { return false }
+            return rect.midX >= bounds.minX && rect.midX < bounds.maxX && abs(rect.minY - bounds.minY) < 12
+        }
     }
 
     // MARK: - Open / close hooks
 
     func didExpand() {
+        islandWillGrow()
         removeOutsideClickMonitor()
         guard config.clickOutsideCloses else { return }
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
@@ -342,14 +417,15 @@ final class IslandController {
         guard !shortcutsRegistered else { return }
         shortcutsRegistered = true
         KeyboardShortcuts.onKeyDown(for: .islandToggle) {
-            Task { @MainActor in IslandCenter.shared.toggleExpanded() }
+            Task { @MainActor in IslandCenter.shared.toggleExpanded(engaged: true) }
         }
         KeyboardShortcuts.onKeyDown(for: .islandShelf) {
             Task { @MainActor in
-                if IslandCenter.shared.isExpanded, IslandCenter.shared.selectedPanel == .shelf {
-                    IslandCenter.shared.collapse()
+                let center = IslandCenter.shared
+                if center.isExpanded, center.currentPanel(in: center.availablePanels) == .shelf {
+                    center.collapse()
                 } else {
-                    IslandCenter.shared.expand(panel: .shelf)
+                    center.expand(panel: .shelf, engaged: true)
                 }
             }
         }

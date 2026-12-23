@@ -67,7 +67,8 @@ final class InboxSource: IslandSource {
         watcher?.cancel()
         watcher = nil
         status = .off
-        IslandCenter.shared.end(kind: .inbox)
+        // Only its own messages: a waiting question from AskSource uses the same kind.
+        for id in IslandCenter.shared.activities.keys.filter({ $0.hasPrefix("inbox:") }) { IslandCenter.shared.end(id: id) }
     }
 
     private func drain() {

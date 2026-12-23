@@ -2,14 +2,14 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// Draws one side of the compact island.
+/// Draws one side of the compact island, at the menu bar's own text size.
 struct GlyphView: View {
     let glyph: IslandGlyph
     var scale: CGFloat = 1
 
     var body: some View {
         content
-            .font(.system(size: 12 * scale, weight: .semibold))
+            .font(.system(size: 13 * scale, weight: .semibold, design: .rounded))
             .lineLimit(1)
     }
 
@@ -19,65 +19,89 @@ struct GlyphView: View {
         case .none:
             EmptyView()
         case .symbol(let name, let color):
-            Image(systemName: name)
-                .font(.system(size: 13 * scale, weight: .semibold))
-                .foregroundStyle(color)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: name)
+            GlyphSymbol(name: name, color: color, size: 14 * scale)
         case .text(let string, let color):
             Text(string)
                 .monospacedDigit()
                 .foregroundStyle(color)
                 .truncationMode(.tail)
+                // A little smaller beats cutting off the last letter.
+                .minimumScaleFactor(0.85)
+                .contentTransition(IslandTheme.reduceMotion ? .opacity : .numericText())
         case .image(let image):
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: 20 * scale, height: 20 * scale)
-                .clipShape(RoundedRectangle(cornerRadius: 5 * scale, style: .continuous))
+            picture(image)
         case .appIcon(let identifier):
             Image(nsImage: AppIconCache.icon(for: identifier))
                 .resizable()
-                .frame(width: 20 * scale, height: 20 * scale)
+                .frame(width: 22 * scale, height: 22 * scale)
         case .waveform(let color, let playing):
-            WaveformView(color: NSColor(color), isPlaying: playing)
+            WaveformView(color: NSColor(IslandTheme.legible(color)), isPlaying: playing)
                 .frame(width: 18 * scale, height: 14 * scale)
         case .ring(let fraction, let color):
-            ZStack {
-                Circle().stroke(color.opacity(0.25), lineWidth: 2.5)
-                Circle().trim(from: 0, to: max(0.02, min(1, fraction)))
-                    .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: 15 * scale, height: 15 * scale)
+            ring(fraction, color)
         case .bar(let fraction, let color):
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.2))
-                    Capsule().fill(color).frame(width: proxy.size.width * max(0, min(1, fraction)))
-                }
-            }
-            .frame(width: 56 * scale, height: 5 * scale)
-            .animation(.easeOut(duration: 0.12), value: fraction)
+            bar(fraction, color)
         case .battery(let fraction, let charging):
-            HStack(spacing: 4) {
-                Text("\(Int((fraction * 100).rounded()))%")
-                    .monospacedDigit()
-                    .foregroundStyle(charging ? Color.green : (fraction <= 0.2 ? Color.red : Color.white))
-                Image(systemName: Self.batterySymbol(fraction, charging))
-                    .foregroundStyle(charging ? Color.green : (fraction <= 0.2 ? Color.red : Color.white))
-            }
+            battery(fraction, charging)
         case .countdown(let date, let color):
             Text(timerInterval: Date()...max(date, Date()), countsDown: true)
                 .monospacedDigit()
                 .foregroundStyle(color)
+                .minimumScaleFactor(0.85)
         case .stopwatch(let date, let color):
             Text(date, style: .timer)
                 .monospacedDigit()
                 .foregroundStyle(color)
+                .minimumScaleFactor(0.85)
         case .dot(let color):
             Circle().fill(color).frame(width: 7 * scale, height: 7 * scale)
         }
+    }
+
+    /// Artwork is round like the record it opens into; with the cover look, and for every other
+    /// picture, it's a rounded square.
+    private func picture(_ image: NSImage) -> some View {
+        let side = 22 * scale
+        let isRecord = IslandSettings.shared.config.nowPlaying.look == .disc
+            && NowPlayingSource.shared.track?.artwork === image
+        return Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: side, height: side)
+            .clipShape(RoundedRectangle(cornerRadius: isRecord ? side / 2 : 6 * scale,
+                                        style: isRecord ? .circular : .continuous))
+    }
+
+    private func ring(_ fraction: Double, _ color: Color) -> some View {
+        ZStack {
+            Circle().stroke(IslandTheme.track, lineWidth: 2.5 * scale)
+            Circle().trim(from: 0, to: CGFloat(max(0.02, min(1, fraction))))
+                .stroke(color, style: StrokeStyle(lineWidth: 2.5 * scale, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(IslandTheme.shift, value: fraction)
+        }
+        .frame(width: 15 * scale, height: 15 * scale)
+    }
+
+    private func bar(_ fraction: Double, _ color: Color) -> some View {
+        let width = 56 * scale
+        return ZStack(alignment: .leading) {
+            Capsule().fill(IslandTheme.track)
+            Capsule().fill(color).frame(width: width * CGFloat(max(0, min(1, fraction))))
+        }
+        .frame(width: width, height: 5 * scale)
+        .animation(IslandTheme.hover, value: fraction)
+    }
+
+    private func battery(_ fraction: Double, _ charging: Bool) -> some View {
+        let color = charging ? IslandTheme.live : (fraction <= 0.2 ? IslandTheme.danger : IslandTheme.ink)
+        return HStack(spacing: 4) {
+            Text("\(Int((fraction * 100).rounded()))%")
+                .monospacedDigit()
+                .minimumScaleFactor(0.85)
+            Image(systemName: Self.batterySymbol(fraction, charging))
+        }
+        .foregroundStyle(color)
     }
 
     static func batterySymbol(_ fraction: Double, _ charging: Bool) -> String {
@@ -89,6 +113,27 @@ struct GlyphView: View {
         case ..<0.88: return "battery.75percent"
         default: return "battery.100percent"
         }
+    }
+}
+
+/// A symbol that bounces when it changes. A question's raised hand pulses twice when it arrives,
+/// then holds still: it waits, it doesn't nag.
+private struct GlyphSymbol: View {
+    let name: String
+    let color: Color
+    let size: CGFloat
+    @State private var arrivals = 0
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(color)
+            .contentTransition(.symbolEffect(.replace))
+            .symbolEffect(.bounce, value: IslandTheme.reduceMotion ? "" : name)
+            .symbolEffect(.pulse, options: .repeat(2), value: arrivals)
+            .onAppear {
+                if name.hasPrefix("hand.raised"), !IslandTheme.reduceMotion { arrivals += 1 }
+            }
     }
 }
 

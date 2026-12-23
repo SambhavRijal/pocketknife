@@ -7,9 +7,10 @@ struct IslandRootView: View {
     let display: IslandDisplayModel
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
     @State private var openTask: Task<Void, Never>?
     @State private var closeTask: Task<Void, Never>?
-    @State private var isHovering = false
+    @State private var dotsTask: Task<Void, Never>?
     @State private var isDropTargeted = false
 
     private var center: IslandCenter { .shared }
@@ -18,46 +19,54 @@ struct IslandRootView: View {
     private struct AnimationKey: Equatable {
         var expanded: Bool
         var primaryID: String?
-        var width: CGFloat
-        var peek: Bool
+        var frame: CGRect
+        var neck: CGRect
         var bubbles: [String]
-        var height: CGFloat
     }
 
     var body: some View {
         let config = settings.config
-        let layout = Layout(display: display, config: config, center: center, isHovering: isHovering)
+        let layout = IslandLayout(display: display)
 
-        ZStack(alignment: .top) {
+        ZStack(alignment: .topLeading) {
             if layout.isVisible {
                 island(layout, config)
-                    .padding(.top, layout.topOffset)
+                    .offset(x: layout.originX, y: layout.topOffset)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(animation(config, expanded: layout.expanded), value: AnimationKey(
-            expanded: layout.expanded, primaryID: layout.primary?.id, width: layout.width,
-            peek: layout.peek, bubbles: layout.bubbles.map(\.id), height: layout.height))
+            expanded: layout.expanded, primaryID: layout.primary?.id,
+            frame: CGRect(x: layout.originX, y: layout.topOffset, width: layout.width, height: layout.height),
+            neck: CGRect(x: layout.neckLeading, y: 0, width: layout.neckTrailing, height: layout.neckHeight),
+            bubbles: layout.bubbles.map(\.id)))
+        .onAppear { display.dots = currentDots }
+        .onChange(of: currentDots) { _, dots in show(dots) }
+        .onChange(of: layout.isVisible) { _, visible in
+            // A view that goes away doesn't report that the pointer left it.
+            if !visible { hover(false, config: config, expanded: false) }
+        }
         .onDisappear {
             openTask?.cancel()
             closeTask?.cancel()
+            dotsTask?.cancel()
         }
     }
 
     // MARK: - The island
 
     @ViewBuilder
-    private func island(_ layout: Layout, _ config: IslandConfig) -> some View {
-        let shape = IslandShape(topRadius: layout.topRadius, bottomRadius: layout.bottomRadius, isPill: layout.isPill)
+    private func island(_ layout: IslandLayout, _ config: IslandConfig) -> some View {
+        let shape = layout.shape
 
         content(layout, config)
-            .frame(width: layout.width, height: layout.expanded ? nil : layout.height, alignment: .top)
+            .frame(width: layout.width, height: layout.expanded ? nil : layout.height, alignment: .topLeading)
             .frame(minHeight: layout.expanded ? layout.openMinHeight : nil, alignment: .top)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { display.openHeight = $0 }
             .background(Color.black)
             .clipShape(shape)
-            .contentShape(shape)
-            .shadow(color: .black.opacity(layout.expanded && config.shadow ? 0.45 : 0), radius: 18, y: 8)
-            .shadow(color: glowColor(layout, config), radius: 14)
+            .background { shadow(shape, layout, config) }
+            .contentShape(clickShape(layout))
             .overlay {
                 // The island's own outline becomes the progress bar for timers and downloads.
                 if !layout.expanded, config.outlineProgress, let primary = layout.primary,
@@ -65,30 +74,10 @@ struct IslandRootView: View {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         shape
                             .trim(from: 0, to: Self.progress(of: primary, at: context.date))
-                            .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                            .shadow(color: tint.opacity(0.8), radius: 4)
+                            .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                             .animation(.linear(duration: 1), value: Self.progress(of: primary, at: context.date))
                     }
                     .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if !layout.expanded, !layout.bubbles.isEmpty {
-                    bubbles(layout)
-                        .fixedSize()
-                        .offset(x: layout.width + 6 - (layout.isPill ? 0 : layout.topRadius))
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                // The companion pops out on the left when something happens, or peeks when you come close.
-                if !layout.expanded, config.companion, layout.isVisible,
-                   let mood = center.companionMood ?? ((center.pull[display.displayID] ?? 0) >= 0.75 ? CompanionMood.idle : nil) {
-                    let size = max(18, min(26, layout.height - 6))
-                    CompanionView(mood: mood, size: size, anchor: CGPoint(
-                        x: display.geometry.screenFrame.midX - layout.width / 2 - size,
-                        y: display.geometry.screenFrame.maxY - layout.height / 2))
-                        .offset(x: (layout.isPill ? 0 : layout.topRadius) - size - 8, y: (layout.height - size) / 2)
-                        .allowsHitTesting(false)
                 }
             }
             .onHover { hover($0, config: config, expanded: layout.expanded) }
@@ -107,99 +96,186 @@ struct IslandRootView: View {
                     center.expand(on: display.displayID, panel: .shelf)
                 }
             }
+            // The bubbles aren't part of the island: resting on one doesn't open it.
+            .overlay(alignment: .topLeading) {
+                if !layout.bubbles.isEmpty {
+                    bubbles(layout)
+                        .fixedSize()
+                        .offset(x: layout.bubblesX)
+                }
+            }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(layout.primary?.title ?? "Dynamic Island")
+            .accessibilityLabel(center.primary?.title ?? "Dynamic Island")
     }
 
-    @ViewBuilder
-    private func content(_ layout: Layout, _ config: IslandConfig) -> some View {
-        if layout.expanded {
-            IslandExpandedView(topInset: layout.isPill ? 6 : layout.barHeight, scale: layout.scale)
-                .padding(.horizontal, layout.topRadius)
-                // Content arrives once the shape is mostly open: it sharpens out of a blur and
-                // drops into place from under the notch; it leaves fast so the shape can close.
-                .transition(.asymmetric(
-                    insertion: AnyTransition(.blurReplace)
-                        .combined(with: .offset(x: 0, y: -10))
-                        .combined(with: .scale(scale: 0.97, anchor: .top))
-                        .animation(.spring(duration: 0.38, bounce: 0.1).delay(0.08)),
-                    removal: AnyTransition.opacity
-                        .combined(with: .scale(scale: 0.98, anchor: .top))
-                        .animation(.easeIn(duration: 0.12))))
-        } else if let primary = layout.primary {
-            compactRow(primary, layout)
-                .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.28)))
-        } else if layout.showsRest {
-            restRow(layout, config)
-        } else {
-            Color.clear.frame(height: layout.height)
+    /// Shadow and glow, cut off at the bottom of the menu bar: even a faint pixel over an icon
+    /// would take its clicks.
+    private func shadow(_ shape: IslandShape, _ layout: IslandLayout, _ config: IslandConfig) -> some View {
+        shape
+            .fill(Color.black)
+            .shadow(color: .black.opacity(layout.expanded && config.shadow ? 0.45 : 0), radius: 18, y: 8)
+            .shadow(color: glowColor(layout, config), radius: 14)
+            .mask {
+                Rectangle()
+                    .padding(.horizontal, -60)
+                    .padding(.bottom, -60)
+                    .padding(.top, layout.shadowTop ?? -60)
+            }
+            .allowsHitTesting(false)
+    }
+
+    private func clickShape(_ layout: IslandLayout) -> IslandShape {
+        var shape = layout.shape
+        shape.topSlop = layout.topSlop
+        return shape
+    }
+
+    /// The row at menu bar height stays exactly as it was when the island opens; the body appears
+    /// under it.
+    private func content(_ layout: IslandLayout, _ config: IslandConfig) -> some View {
+        ZStack(alignment: .topLeading) {
+            if layout.expanded {
+                IslandExpandedView(topInset: layout.topInset, scale: layout.scale, barWidth: layout.barWidth)
+                    .padding(.horizontal, layout.topRadius)
+                    // Content arrives once the shape is mostly open: it sharpens out of a blur and
+                    // drops into place from under the notch; it leaves fast so the shape can close.
+                    .transition(.asymmetric(
+                        insertion: AnyTransition(.blurReplace)
+                            .combined(with: .offset(x: 0, y: -10))
+                            .combined(with: .scale(scale: 0.97, anchor: .top))
+                            .animation(.spring(duration: 0.38, bounce: 0.1).delay(0.08)),
+                        removal: AnyTransition.opacity
+                            .combined(with: .scale(scale: 0.98, anchor: .top))
+                            .animation(.easeIn(duration: 0.12))))
+            }
+            if layout.showsRow {
+                Group {
+                    if layout.isPill { pillRow(layout, config) } else { notchRow(layout, config) }
+                }
+                .frame(width: layout.rowWidth, height: layout.rowHeight, alignment: .leading)
+                .offset(x: layout.rowX)
+            }
         }
     }
 
-    private func compactRow(_ activity: IslandActivity, _ layout: Layout) -> some View {
+    // MARK: - The row at menu bar height
+
+    /// Two wings with the notch between them. Every width is explicit, so the gap stays exactly on
+    /// the notch however different the wings are.
+    private func notchRow(_ layout: IslandLayout, _ config: IslandConfig) -> some View {
         HStack(spacing: 0) {
-            GlyphView(glyph: activity.leading, scale: layout.scale)
-                .frame(width: layout.leadingWidth)
-            if layout.isPill {
-                Text(activity.title)
-                    .font(.system(size: 11.5 * layout.scale, weight: .medium))
+            HStack(spacing: 0) {
+                leading(layout)
+                    .padding(.leading, layout.leadingWidth > 0 ? IslandMath.outerPadding : 0)
+                Spacer(minLength: 0)
+                if layout.dotsOnLeft { dots.transition(.opacity) }
+            }
+            .frame(width: layout.leftWing)
+            Color.clear.frame(width: layout.notchWidth)
+            HStack(spacing: 0) {
+                if layout.dotsOnRight { dots.transition(.opacity) }
+                Spacer(minLength: 0)
+                trailing(layout, config)
+                    .padding(.trailing, layout.trailingWidth > 0 ? IslandMath.outerPadding : 0)
+            }
+            .frame(width: layout.rightWing)
+        }
+    }
+
+    private func pillRow(_ layout: IslandLayout, _ config: IslandConfig) -> some View {
+        HStack(spacing: 0) {
+            leading(layout)
+            if let primary = layout.primary, layout.titleWidth > 0 {
+                Text(primary.title)
+                    .font(.system(size: 13 * layout.scale, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.88))
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity)
+                    .id(primary.id)
+                    .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.28)))
             } else {
-                Spacer(minLength: layout.notchWidth + 8)
+                Spacer(minLength: 0)
             }
-            GlyphView(glyph: activity.trailing, scale: layout.scale)
-                .frame(width: layout.trailingWidth)
+            trailing(layout, config)
+            // Without anything beside it, an accessory sits in the middle.
+            if layout.primary == nil { Spacer(minLength: 0) }
         }
-        .padding(.horizontal, Layout.sidePadding + layout.topRadius)
-        .frame(height: layout.height)
-        .id(activity.id)
+        .padding(.leading, IslandMath.outerPadding)
+        .padding(.trailing, IslandMath.outerPadding + (layout.dotsOnRight ? IslandMath.dotSlot : 0))
+        .overlay(alignment: .trailing) {
+            // Centred 13 from the pill's end.
+            if layout.dotsOnRight { dots.padding(.trailing, 3.5).transition(.opacity) }
+        }
     }
 
     @ViewBuilder
-    private func restRow(_ layout: Layout, _ config: IslandConfig) -> some View {
-        if layout.isPill {
-            // The idle pill on a display without a notch: just the accessory, centred.
-            restAccessory(layout, config)
-                .frame(maxWidth: .infinity)
-                .frame(height: layout.height)
-        } else {
-            HStack(spacing: 0) {
-                Color.clear.frame(width: layout.leadingWidth)
-                Spacer(minLength: layout.notchWidth + 8)
+    private func leading(_ layout: IslandLayout) -> some View {
+        if let primary = layout.primary, layout.leadingWidth > 0 {
+            Group {
+                if let mood = messenger(for: primary) {
+                    CompanionView(mood: mood, size: 22, anchor: CGPoint(
+                        x: display.windowMinX + layout.originX + layout.rowX + IslandMath.outerPadding
+                            + layout.leadingWidth / 2,
+                        y: display.geometry.screenFrame.maxY - layout.rowHeight / 2),
+                                  // It moves for a moment, then a waiting question keeps it out but still.
+                                  still: center.companionMood == nil)
+                } else {
+                    GlyphView(glyph: primary.leading, scale: layout.scale)
+                }
+            }
+            .frame(width: layout.leadingWidth)
+            .id(primary.id)
+            .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.28)))
+        }
+    }
+
+    @ViewBuilder
+    private func trailing(_ layout: IslandLayout, _ config: IslandConfig) -> some View {
+        if layout.trailingWidth > 0 {
+            if let primary = layout.primary {
+                GlyphView(glyph: primary.trailing, scale: layout.scale)
+                    .frame(width: layout.trailingWidth)
+                    .id(primary.id)
+                    .transition(AnyTransition(.blurReplace).animation(.smooth(duration: 0.28)))
+            } else if layout.showsRest {
                 restAccessory(layout, config)
                     .frame(width: layout.trailingWidth)
             }
-            .padding(.horizontal, Layout.sidePadding + layout.topRadius)
-            .frame(height: layout.height)
         }
     }
 
     @ViewBuilder
-    private func restAccessory(_ layout: Layout, _ config: IslandConfig) -> some View {
-        Group {
-            switch config.rest {
-            case .battery:
-                if let state = PowerSource.shared.state {
-                    GlyphView(glyph: .battery(state.fraction, state.isCharging), scale: layout.scale * 0.92)
-                }
-            case .clock:
-                TimelineView(.everyMinute) { context in
-                    Text(context.date, format: .dateTime.hour().minute())
-                        .font(.system(size: 12 * layout.scale, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                }
-            case .none:
-                EmptyView()
+    private func restAccessory(_ layout: IslandLayout, _ config: IslandConfig) -> some View {
+        switch config.rest {
+        case .battery:
+            if let state = PowerSource.shared.state {
+                GlyphView(glyph: .battery(state.fraction, state.isCharging), scale: layout.scale * 0.92)
             }
+        case .clock:
+            TimelineView(.everyMinute) { context in
+                Text(context.date, format: .dateTime.hour().minute())
+                    .font(.system(size: 12 * layout.scale, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+            }
+        case .none:
+            EmptyView()
         }
     }
 
-    private func bubbles(_ layout: Layout) -> some View {
-        HStack(spacing: 5) {
+    /// The companion stands in for the left glyph of the activity it brings: something finished,
+    /// a meeting started, or a question is waiting.
+    private func messenger(for activity: IslandActivity) -> CompanionMood? {
+        guard settings.config.companion, !display.isFullScreen else { return nil }
+        if activity.isCritical, activity.kind == .agents || activity.kind == .inbox,
+           !AskSource.shared.pending.isEmpty { return .asking }
+        guard let mood = center.companionMood, IslandCenter.messengerMood(for: activity) == mood else { return nil }
+        return mood
+    }
+
+    private func bubbles(_ layout: IslandLayout) -> some View {
+        HStack(spacing: IslandMath.bubbleSpacing) {
             ForEach(layout.bubbles) { bubble in
                 Circle()
                     .fill(Color.black)
@@ -208,26 +284,76 @@ struct IslandRootView: View {
                     .contentShape(Circle())
                     .onTapGesture { center.pin(bubble.id) }
                     .help(bubble.title)
+                    .accessibilityElement()
+                    .accessibilityLabel(bubble.title)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { center.pin(bubble.id) }
                     .transition(.scale.combined(with: .opacity))
             }
         }
-        .padding(.top, layout.isPill ? 0 : 0)
+    }
+
+    // MARK: - Camera and microphone dots
+
+    private var currentDots: PrivacyDotState {
+        PrivacyDotState(camera: PrivacySource.shared.cameraInUse, microphone: PrivacySource.shared.micInUse)
+    }
+
+    /// New dots show at once; they go a second after the device stops, so they don't flicker.
+    private func show(_ dots: PrivacyDotState) {
+        dotsTask?.cancel()
+        display.dots = PrivacyDotState(camera: display.dots.camera || dots.camera,
+                                       microphone: display.dots.microphone || dots.microphone)
+        guard display.dots != dots else { return }
+        dotsTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            display.dots = dots
+        }
+    }
+
+    /// Camera above microphone, always in the same place.
+    private var dots: some View {
+        VStack(spacing: withoutColor ? 2 : 4) {
+            if display.dots.camera {
+                dot(Color(red: 0.20, green: 0.84, blue: 0.29), symbol: "video.fill", label: "Camera in use")
+            }
+            if display.dots.microphone {
+                dot(Color(red: 1, green: 0.62, blue: 0.04), symbol: "mic.fill", label: "Microphone in use")
+            }
+        }
+        .frame(width: IslandMath.dotSlot)
+    }
+
+    private func dot(_ color: Color, symbol: String, label: String) -> some View {
+        Group {
+            if withoutColor {
+                Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(color)
+            } else {
+                Circle().fill(color).frame(width: 7, height: 7)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 
     // MARK: - Interaction
 
     private func hover(_ inside: Bool, config: IslandConfig, expanded: Bool) {
-        isHovering = inside
+        display.isHovering = inside
+        center.setHovering(inside, on: display.displayID)
         if inside {
             closeTask?.cancel()
-            guard !expanded, config.openTrigger == .hover else { return }
+            guard !expanded else { return }
+            IslandController.shared.islandWillGrow()
+            guard config.openTrigger == .hover else { return }
             let delay = config.hoverDelay
-            let id = display.displayID
             openTask?.cancel()
             openTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                IslandCenter.shared.expand(on: id)
+                // Only if the pointer is still really on it, not on an icon it passed on the way to.
+                guard !Task.isCancelled, display.isOnIsland(screenPoint: NSEvent.mouseLocation) else { return }
+                IslandCenter.shared.expand(on: display.displayID)
             }
         } else {
             openTask?.cancel()
@@ -246,9 +372,9 @@ struct IslandRootView: View {
         let motion = systemReduceMotion && config.motion != .none ? .reduced : config.motion
         switch motion {
         case .smooth:
-            // Opening grows out of the notch with a small, capped swing; closing tucks back in
-            // without any bounce and a little faster, so it never feels like it lingers.
-            return expanded ? .spring(duration: 0.44, bounce: 0.16) : .spring(duration: 0.3, bounce: 0)
+            // Opening unfolds with a small, capped swing; closing tucks back in without any
+            // bounce and a little faster, so it never feels like it lingers.
+            return expanded ? .spring(duration: 0.44, bounce: 0.14) : .spring(duration: 0.28, bounce: 0)
         case .apple: return .spring(response: 0.42, dampingFraction: expanded ? 0.78 : 0.9)
         case .snappy: return .spring(response: 0.26, dampingFraction: 0.92)
         case .reduced: return .easeInOut(duration: 0.18)
@@ -279,121 +405,9 @@ struct IslandRootView: View {
         }
     }
 
-    private func glowColor(_ layout: Layout, _ config: IslandConfig) -> Color {
+    private func glowColor(_ layout: IslandLayout, _ config: IslandConfig) -> Color {
         guard config.glow, layout.primary?.kind == .nowPlaying || layout.expanded,
               let tint = NowPlayingSource.shared.track?.tint else { return .clear }
         return tint.opacity(0.45)
-    }
-}
-
-// MARK: - Layout
-
-/// All the island's sizes for one moment, worked out in one place.
-@MainActor
-private struct Layout {
-    static let sidePadding: CGFloat = 9
-
-    let expanded: Bool
-    let isPill: Bool
-    let primary: IslandActivity?
-    let bubbles: [IslandActivity]
-    let scale: CGFloat
-    let barHeight: CGFloat
-    let notchWidth: CGFloat
-    let height: CGFloat
-    let width: CGFloat
-    let topRadius: CGFloat
-    let bottomRadius: CGFloat
-    let topOffset: CGFloat
-    let leadingWidth: CGFloat
-    let trailingWidth: CGFloat
-    let peek: Bool
-    let showsRest: Bool
-    let openMinHeight: CGFloat?
-    let isVisible: Bool
-
-    init(display: IslandDisplayModel, config: IslandConfig, center: IslandCenter, isHovering: Bool) {
-        let geometry = display.geometry
-        let standAside = display.style == .standAside
-        expanded = center.isExpanded(on: display.displayID)
-        // "Around the notch" on a screen without one draws a small notch of its own.
-        isPill = display.style == .pill || standAside
-        let fakeNotch = !isPill && !geometry.hasNotch
-        let pillSize = isPill ? CGFloat(min(max(config.pillSize, 0.7), 1.8)) : 1
-        scale = CGFloat(config.textScale) * (expanded ? 1 : pillSize)
-        barHeight = fakeNotch ? CGFloat(min(max(config.smallNotchHeight, 20), 44)) : geometry.barHeight
-        notchWidth = isPill ? 0 : (fakeNotch ? CGFloat(min(max(config.smallNotchWidth, 80), 320)) : geometry.notchWidth)
-
-        // In full screen, the rule decides what may still show.
-        var main = center.primary
-        var others = center.bubbles
-        if display.isFullScreen, !expanded {
-            switch config.fullScreen {
-            case .hide:
-                main = nil; others = []
-            case .importantOnly:
-                if let current = main, !(current.isCritical || current.kind == .calendar || current.kind == .timer) {
-                    main = nil
-                }
-                others = []
-            case .always:
-                break
-            }
-        }
-        primary = main
-        bubbles = others
-
-        let base = isPill ? (max(26, geometry.barHeight - 4) * pillSize).rounded() : barHeight
-        peek = isHovering && !expanded && config.openTrigger != .shortcut
-        // Magnetic: the island swells a little as the pointer comes near, before you touch it.
-        let pull = expanded || peek || !config.magnetic ? 0 : CGFloat(center.pull[display.displayID] ?? 0)
-        height = base + (peek ? 3 : 0) + (4 * pull).rounded()
-        let hasRest = config.rest != .none && !isPill
-        // An idle pill on displays without a notch, so the island can be found and opened there.
-        let pillIdle = isPill && !standAside && config.pillAtRest
-            && !(display.isFullScreen && config.fullScreen != .always)
-        showsRest = primary == nil && (hasRest || pillIdle)
-        let extraWidth = isPill ? CGFloat(min(max(config.pillExtraWidth, 0), 200)) : 0
-        let minH = CGFloat(min(max(config.openMinHeight, 0), 360))
-        openMinHeight = minH > 0 ? minH : nil
-
-        // At rest the island is exactly the hardware notch: no shoulders, the notch's own corners.
-        let atRest = !expanded && primary == nil && !showsRest && !peek
-        topRadius = isPill ? 0 : (expanded ? 14 : (atRest ? 0 : 6))
-        bottomRadius = isPill ? (expanded ? 26 : base / 2) : (expanded ? 26 : (atRest ? 8 : 10))
-        topOffset = standAside ? geometry.barHeight + 6 : (isPill ? max(0, (geometry.barHeight - base) / 2) : 0)
-        if let primary {
-            leadingWidth = primary.leading.preferredWidth * scale
-            trailingWidth = primary.trailing.preferredWidth * scale
-        } else if hasRest {
-            leadingWidth = 52 * scale
-            trailingWidth = 52 * scale
-        } else if pillIdle {
-            leadingWidth = 0
-            trailingWidth = config.rest == .none ? 0 : 52 * scale
-        } else {
-            leadingWidth = 0
-            trailingWidth = 0
-        }
-
-        let body: CGFloat
-        if expanded {
-            body = CGFloat(min(max(config.openWidth, 360), 700))
-        } else if let primary {
-            let middle = isPill ? min(170, max(60, CGFloat(primary.title.count) * 6.5 * scale)) + 16 : notchWidth + 8
-            body = leadingWidth + trailingWidth + middle + 2 * Self.sidePadding + extraWidth
-        } else if pillIdle {
-            body = (config.rest == .none ? 64 * pillSize : trailingWidth + 24) + extraWidth
-        } else if showsRest {
-            body = notchWidth + 8 + leadingWidth + trailingWidth + 2 * Self.sidePadding
-        } else {
-            body = isPill ? 0 : notchWidth
-        }
-        width = (body + (peek ? 12 : 0) + 18 * pull + 2 * topRadius).rounded()
-
-        // A pill (or the stand-aside drop-down) only exists while something is live.
-        let pillHasSomething = expanded || primary != nil || showsRest
-        isVisible = config.enabled && (isPill ? pillHasSomething : true)
-            && !(display.isFullScreen && config.fullScreen == .hide && !expanded)
     }
 }

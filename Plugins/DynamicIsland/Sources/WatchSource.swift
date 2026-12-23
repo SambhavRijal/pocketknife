@@ -52,14 +52,19 @@ final class WatchSource: IslandSource {
     private init() {}
 
     func start() {
+        if status == .off {
+            // Watches kept over sleep start with a fresh look, so the gap itself isn't a change.
+            for index in watchers.indices { watchers[index].lastChange = Date() }
+        }
         status = .running
         startLoop()
     }
 
+    /// Keeps the watches unless the feature is really off, so sleep doesn't lose them.
     func stop() {
         task?.cancel()
         task = nil
-        watchers = []
+        if isReallyOff(.watch) { watchers = [] }
         signatures = [:]
         windows = [:]
         status = .off
@@ -138,7 +143,8 @@ final class WatchSource: IslandSource {
                 await WatchSource.shared.lookOnce()
                 try? await Task.sleep(for: .seconds(2))
             }
-            WatchSource.shared.task = nil
+            // A cancelled loop may already have been replaced by a new one.
+            if !Task.isCancelled { WatchSource.shared.task = nil }
         }
     }
 

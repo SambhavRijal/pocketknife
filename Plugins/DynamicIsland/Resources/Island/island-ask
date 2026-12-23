@@ -1,0 +1,83 @@
+#!/bin/sh
+# Lets you answer Claude Code's permission prompts and questions from Pocketknife's Dynamic Island.
+#
+#   island-ask permission [SECONDS]   for the PermissionRequest hook
+#   island-ask question   [SECONDS]   for the PreToolUse hook with the matcher AskUserQuestion
+#
+# It reads the hook's JSON on stdin, hands it to the island as a file and waits (60 seconds unless
+# told otherwise) for an answer. It prints a decision only when you pressed a button. In every other
+# case (island not running, asking switched off, no answer in time, anything unexpected) it prints
+# nothing and exits 0, which Claude Code reads as "no decision": its own prompt decides.
+umask 077
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+DIR="$HOME/Library/Application Support/Pocketknife/Island/Ask"
+LOCK="$DIR/island.lock"
+MODE="$1"
+LIMIT="${2:-60}"
+MAX=262144
+
+# No decision. Reads what's left of stdin first, so the agent never writes to a closed pipe.
+leave() {
+  [ -t 0 ] || cat > /dev/null 2>&1
+  exit 0
+}
+
+# A plain file of our own, not a link to somewhere else.
+own_file() { [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]; }
+
+[ -t 0 ] && { echo "island-ask is run by a Claude Code hook; see the tool's README." >&2; exit 64; }
+case "$MODE" in permission|question) ;; *) leave ;; esac
+case "$LIMIT" in ''|*[!0-9]*|?????*) leave ;; esac
+
+# The folder must be private to this user.
+[ -d "$DIR" ] && [ ! -L "$DIR" ] && [ -O "$DIR" ] || leave
+case "$(ls -ld "$DIR" 2> /dev/null)" in drwx------*) ;; *) leave ;; esac
+
+# The lock holds the island's process id and program name. Both must match a running process, so a
+# lock left by a crash, or an id that now belongs to something else, doesn't count.
+own_file "$LOCK" || leave
+ISLAND="" PROGRAM=""
+{ IFS= read -r ISLAND; IFS= read -r PROGRAM; } < "$LOCK" 2> /dev/null
+case "$ISLAND" in ''|0|1|*[!0-9]*|???????????*) leave ;; esac
+[ -n "$PROGRAM" ] || leave
+RUNNING="$(ps -ww -o comm= -p "$ISLAND" 2> /dev/null)"
+[ "${RUNNING##*/}" = "$PROGRAM" ] || leave
+
+ID="$(od -An -N16 -tx1 /dev/urandom 2> /dev/null | tr -d ' \n')"
+case "$ID" in *[!0-9a-f]*) leave ;; esac
+[ "${#ID}" -eq 32 ] || leave
+
+DRAFT="$DIR/$ID.draft"
+REQUEST="$DIR/$ID.request"
+ANSWER="$DIR/$ID.answer"
+trap 'rm -f "$DRAFT" "$REQUEST" "$ANSWER"' EXIT
+trap 'exit 0' HUP INT TERM
+
+# First line: format, kind, this process. Then the hook's JSON, byte for byte.
+{ printf '1 %s %s\n' "$MODE" "$$" && head -c "$((MAX + 1))"; } > "$DRAFT" 2> /dev/null || leave
+SIZE="$(wc -c < "$DRAFT" 2> /dev/null | tr -d ' ')"
+case "$SIZE" in ''|*[!0-9]*) leave ;; esac
+[ "$SIZE" -le "$MAX" ] || leave
+mv "$DRAFT" "$REQUEST" 2> /dev/null || leave
+
+END=$(($(date +%s) + LIMIT))
+until own_file "$ANSWER"; do
+  [ -f "$REQUEST" ] && [ -f "$LOCK" ] && kill -0 "$ISLAND" 2> /dev/null || exit 0
+  [ "$(date +%s)" -lt "$END" ] || exit 0
+  sleep 0.2
+done
+REPLY="$(cat "$ANSWER" 2> /dev/null)" || exit 0
+
+case "$MODE:$REPLY" in
+  permission:allow)
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}' ;;
+  permission:deny)
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"The user pressed Deny in the Dynamic Island."}}}' ;;
+  question:'{"hookSpecificOutput":{'*'}}
+end')
+    # The last line shows the answer arrived whole.
+    case "$REPLY" in *'"hookEventName":"PreToolUse"'*) printf '%s\n' "${REPLY%?end}" ;; esac ;;
+esac
+exit 0

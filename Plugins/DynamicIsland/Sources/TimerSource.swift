@@ -48,12 +48,19 @@ final class TimerSource: IslandSource {
 
     private init() {}
 
-    func start() { status = .running }
+    func start() {
+        guard status != .running else { return }
+        status = .running
+        // Timers kept over sleep pick up where the clock is now; one that ended meanwhile says so once.
+        for timer in timers { schedule(timer) }
+        publish()
+    }
 
+    /// Keeps the timers unless the feature is really off, so sleep doesn't lose them.
     func stop() {
         for task in tasks.values { task.cancel() }
         tasks = [:]
-        timers = []
+        if isReallyOff(.timer) { timers = [] }
         status = .off
         IslandCenter.shared.end(kind: .timer)
     }
@@ -95,7 +102,7 @@ final class TimerSource: IslandSource {
             config[.timer].isOn = true
             IslandSettings.shared.config = config
         }
-        status = .running
+        start()
     }
 
     private func add(_ timer: IslandTimer) {

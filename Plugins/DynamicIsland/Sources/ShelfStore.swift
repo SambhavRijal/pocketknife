@@ -26,6 +26,8 @@ final class ShelfStore: IslandSource {
     @ObservationIgnored private var dragMonitors: [Any] = []
     @ObservationIgnored private var dragChangeCount = 0
     @ObservationIgnored private var openedForDrag = false
+    /// The drag going on now carries files (known before the island opens for it).
+    @ObservationIgnored private var dragHasFiles = false
 
     private static let key = "island.shelf"
 
@@ -35,25 +37,28 @@ final class ShelfStore: IslandSource {
         guard status == .off else { return }
         status = .running
         let options = IslandSettings.shared.config.shelf
-        if options.keepHours > 0, let data = UserDefaults.standard.data(forKey: Self.key),
+        if items.isEmpty, options.keepHours > 0, let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode([ShelfItem].self, from: data) {
             items = saved
-            prune()
+            prune() // only here: after sleep, an external drive may not be back yet
         }
         publish()
         startDragWatch()
     }
 
+    /// Keeps the files unless the feature is really off, so sleep doesn't lose them.
     func stop() {
         guard status != .off else { return }
         stopDragWatch()
         save()
-        items = []
+        if isReallyOff(.shelf) { items = [] }
         status = .off
         IslandCenter.shared.end(kind: .shelf)
     }
 
     func add(_ urls: [URL]) {
+        guard urls.contains(where: \.isFileURL) else { return }
+        ensureOn()
         let options = IslandSettings.shared.config.shelf
         for url in urls where url.isFileURL && !items.contains(where: { $0.path == url.path }) {
             items.append(ShelfItem(path: url.path, added: Date()))
@@ -62,6 +67,25 @@ final class ShelfStore: IslandSource {
         if items.count > limit { items.removeFirst(items.count - limit) }
         save()
         publish()
+        // Pressed from an alert, so say it worked; a drop on the open shelf shows by itself.
+        if !IslandCenter.shared.isExpanded {
+            IslandCenter.shared.show(IslandActivity(
+                id: "shelf.added", kind: .shelf, leading: .symbol("tray.full.fill", .blue), trailing: .symbol("checkmark", .green),
+                title: "On the shelf", subtitle: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files",
+                isTransient: true,
+                actions: [IslandAction(id: "open", title: "Show", symbol: "tray.full") {
+                    IslandCenter.shared.expand(panel: .shelf)
+                }]), seconds: 3, evenIfOff: true)
+        }
+    }
+
+    /// Putting something on the shelf is a clear wish to have one.
+    private func ensureOn() {
+        if !IslandSettings.shared.isOn(.shelf) {
+            var config = IslandSettings.shared.config
+            config[.shelf].isOn = true
+            IslandSettings.shared.config = config
+        }
     }
 
     func add(providers: [NSItemProvider]) {
@@ -94,13 +118,16 @@ final class ShelfStore: IslandSource {
 
     // MARK: - Drag anywhere
 
-    /// Watches for a file drag starting anywhere (Finder, Desktop, a browser download) and opens
-    /// the island as a drop zone on the display under the pointer. Event monitors are pushed by
+    /// Watches for a file drag starting anywhere (Finder, Desktop, a browser download) and opens the
+    /// island as a drop zone once the drag comes near it. Event monitors are pushed by
     /// the system; the drag pasteboard is only read when its change count moves.
     private func startDragWatch() {
         guard dragMonitors.isEmpty else { return }
         let down = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { _ in
-            MainActor.assumeIsolated { ShelfStore.shared.dragChangeCount = NSPasteboard(name: .drag).changeCount }
+            MainActor.assumeIsolated {
+                ShelfStore.shared.dragChangeCount = NSPasteboard(name: .drag).changeCount
+                ShelfStore.shared.dragHasFiles = false
+            }
         }
         let dragged = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { _ in
             MainActor.assumeIsolated { ShelfStore.shared.dragMoved() }
@@ -116,24 +143,36 @@ final class ShelfStore: IslandSource {
         dragMonitors = []
         isDraggingFiles = false
         openedForDrag = false
+        dragHasFiles = false
     }
 
     private func dragMoved() {
         guard !isDraggingFiles else { return }
         let board = NSPasteboard(name: .drag)
-        guard board.changeCount != dragChangeCount else { return }
-        dragChangeCount = board.changeCount
-        guard board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else { return }
+        if board.changeCount != dragChangeCount {
+            dragChangeCount = board.changeCount
+            dragHasFiles = board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        }
+        guard dragHasFiles, let display = Self.islandNearPointer() else { return }
         isDraggingFiles = true
         let center = IslandCenter.shared
         openedForDrag = !center.isExpanded
+        center.expand(on: display, panel: .shelf)
+    }
+
+    /// The display whose island is within about 120 points of the pointer.
+    private static func islandNearPointer() -> CGDirectDisplayID? {
         let pointer = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) }
-        center.expand(on: screen.flatMap { IslandController.shared.hasWindow(on: $0.displayID) ? $0.displayID : nil },
-                      panel: .shelf)
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }),
+              IslandController.shared.hasWindow(on: screen.displayID) else { return nil }
+        // The closed island is roughly 200 wide, at the top centre.
+        let dx = max(0, abs(pointer.x - screen.frame.midX) - 100)
+        let dy = screen.frame.maxY - pointer.y
+        return hypot(dx, dy) <= 120 ? screen.displayID : nil
     }
 
     private func dragEnded() {
+        dragHasFiles = false
         guard isDraggingFiles else { return }
         let countBefore = items.count
         let shouldClose = openedForDrag

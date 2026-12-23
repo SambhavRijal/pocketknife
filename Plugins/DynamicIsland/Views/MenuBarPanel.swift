@@ -2,8 +2,9 @@ import AppKit
 import ApplicationServices
 import SwiftUI
 
-/// One menu bar icon (a "menu extra") of some app.
-struct MenuExtra: Identifiable {
+/// One menu bar icon (a "menu extra") of some app. The element is only a handle for asking that
+/// app questions, which is fine from any thread.
+struct MenuExtra: Identifiable, @unchecked Sendable {
     let id: String
     let name: String
     let appPath: String?
@@ -12,132 +13,242 @@ struct MenuExtra: Identifiable {
 }
 
 /// Finds every app's menu bar icons through Accessibility and works out which ones the notch
-/// is hiding, so they can be clicked from the island.
+/// is hiding, so they can be clicked from the island. Every question waits for another app to
+/// answer, so none of this runs on the main thread.
 enum MenuBarExtras {
-    static func load(notchMinX: CGFloat, notchMaxX: CGFloat, screenMaxX: CGFloat) -> [MenuExtra] {
+    /// Where icons can be seen, in Accessibility's coordinates (top-left of the main display).
+    struct Displays: Sendable {
+        var frames: [CGRect] = []
+        /// The camera housings, one per display that has one.
+        var notches: [CGRect] = []
+
+        /// Behind a notch, or pushed off every display.
+        func hides(_ icon: CGRect) -> Bool {
+            if notches.contains(where: { $0.intersects(icon) }) { return true }
+            // Generous at the top and bottom: a menu bar that hides itself slides its icons up.
+            return !frames.contains { $0.insetBy(dx: 0, dy: -60).contains(CGPoint(x: icon.midX, y: icon.midY)) }
+        }
+    }
+
+    @MainActor
+    static func displays() -> Displays {
+        let screens = NSScreen.screens
+        var result = Displays()
+        guard let main = screens.first else { return result }
+        for screen in screens {
+            let frame = screen.frame
+            let top = main.frame.maxY - frame.maxY
+            result.frames.append(CGRect(x: frame.minX, y: top, width: frame.width, height: frame.height))
+            let geometry = NotchGeometry.of(screen)
+            if geometry.hasNotch {
+                result.notches.append(CGRect(x: geometry.notchMidX - geometry.notchWidth / 2, y: top,
+                                             width: geometry.notchWidth, height: geometry.barHeight))
+            }
+        }
+        return result
+    }
+
+    static func load(_ displays: Displays) async -> [MenuExtra] {
+        await Task.detached(priority: .userInitiated) { find(displays) }.value
+    }
+
+    /// Clicks an icon. The answer only comes once its menu is up, or never, so nobody waits for it.
+    static func press(_ extra: MenuExtra) {
+        Task.detached(priority: .userInitiated) {
+            // The island folds away first, so it isn't over the menu.
+            try? await Task.sleep(for: .milliseconds(200))
+            AXUIElementSetMessagingTimeout(extra.element, 1)
+            _ = AXUIElementPerformAction(extra.element, kAXPressAction as CFString)
+        }
+    }
+
+    /// Asks macOS for the permission and opens the page where it's switched on.
+    @MainActor
+    static func askForAccess() {
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: - Reading
+
+    private static func find(_ displays: Displays) -> [MenuExtra] {
         guard AXIsProcessTrusted() else { return [] }
         var found: [MenuExtra] = []
         let me = ProcessInfo.processInfo.processIdentifier
         for app in NSWorkspace.shared.runningApplications where app.processIdentifier != me {
-            let axApp = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetMessagingTimeout(axApp, 0.2)
-            var barValue: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(axApp, "AXExtrasMenuBar" as CFString, &barValue) == .success,
-                  let barValue else { continue }
-            let bar = barValue as! AXUIElement
-            var childrenValue: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(bar, kAXChildrenAttribute as CFString, &childrenValue) == .success,
-                  let items = childrenValue as? [AXUIElement] else { continue }
-            for (index, item) in items.enumerated() {
-                let frame = Self.frame(of: item)
-                let hidden = frame.map { $0.maxX > notchMinX && $0.minX < notchMaxX || $0.minX >= screenMaxX || $0.maxX <= 0 } ?? false
-                let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
-                    .lazy.compactMap { Self.string(item, $0) }.first { !$0.isEmpty }
+            for (index, item) in items(of: app.processIdentifier).enumerated() {
+                AXUIElementSetMessagingTimeout(item, 0.2)
+                let hidden = frame(of: item).map { displays.hides($0) } ?? false
                 found.append(MenuExtra(id: "\(app.processIdentifier)-\(index)",
-                                       name: label ?? app.localizedName ?? "Menu item",
+                                       name: label(of: item) ?? app.localizedName ?? "Menu item",
                                        appPath: app.bundleURL?.path, element: item, isHidden: hidden))
             }
         }
-        return found.sorted { ($0.isHidden ? 0 : 1, $0.name) < ($1.isHidden ? 0 : 1, $1.name) }
+        return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    static func press(_ extra: MenuExtra) {
-        AXUIElementPerformAction(extra.element, kAXPressAction as CFString)
+    private static func items(of pid: pid_t) -> [AXUIElement] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let bar = value("AXExtrasMenuBar", of: app), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return [] }
+        let element = bar as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.2)
+        return value(kAXChildrenAttribute, of: element) as? [AXUIElement] ?? []
     }
 
-    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return value as? String
+    private static func label(of item: AXUIElement) -> String? {
+        for attribute in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] {
+            if let text = value(attribute, of: item) as? String, !text.isEmpty { return text }
+        }
+        return nil
+    }
+
+    private static func value(_ attribute: String, of element: AXUIElement) -> CFTypeRef? {
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
+        return result
     }
 
     private static func frame(of element: AXUIElement) -> CGRect? {
-        var positionValue: CFTypeRef?
-        var sizeValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
-              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
-              let positionValue, let sizeValue else { return nil }
+        guard let position = value(kAXPositionAttribute, of: element), CFGetTypeID(position) == AXValueGetTypeID(),
+              let extent = value(kAXSizeAttribute, of: element), CFGetTypeID(extent) == AXValueGetTypeID() else { return nil }
         var point = CGPoint.zero
         var size = CGSize.zero
-        AXValueGetValue(positionValue as! AXValue, .cgPoint, &point)
-        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              AXValueGetValue(extent as! AXValue, .cgSize, &size) else { return nil }
         return CGRect(origin: point, size: size)
     }
 }
 
 /// "Behind the Notch": every menu bar icon, the ones the notch hides first, one click to open.
+/// It looks again each time it's opened.
 struct MenuBarPanel: View {
-    @State private var extras: [MenuExtra] = []
-    @State private var loaded = false
-    @State private var trusted = AXIsProcessTrusted()
+    /// nil until the first look is done.
+    @State private var extras: [MenuExtra]?
+    @State private var isAllowed = AXIsProcessTrusted()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !trusted {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Allow Accessibility to see the icons the notch hides.")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    IslandChip(title: "Open Accessibility Settings", symbol: "hand.raised.fill", prominent: true) {
-                        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-                        trusted = AXIsProcessTrustedWithOptions(options)
-                    }
-                }
-            } else if !loaded {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .task { await load() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !isAllowed {
+            IslandEmptyState(title: "Accessibility isn't allowed",
+                             detail: "Pocketknife needs it to find and open the icons the notch hides.",
+                             symbol: "hand.raised.fill",
+                             action: .init(title: "Open Settings", run: allow))
+        } else if let extras {
+            if extras.isEmpty {
+                IslandEmptyState(title: "No icons found", detail: "Icons in your menu bar show up here.",
+                                 symbol: "menubar.rectangle")
             } else {
-                let hidden = extras.filter(\.isHidden)
-                Text(hidden.isEmpty ? "Nothing is hidden behind the notch right now."
-                     : "\(hidden.count) icon\(hidden.count == 1 ? " is" : "s are") hidden behind the notch")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(hidden.isEmpty ? 0.55 : 0.9))
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
-                        ForEach(extras) { extra in
-                            Button {
-                                IslandCenter.shared.collapse()
-                                MenuBarExtras.press(extra)
-                            } label: {
-                                VStack(spacing: 3) {
-                                    Image(nsImage: extra.appPath.map { NSWorkspace.shared.icon(forFile: $0) }
-                                          ?? NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: nil)
-                                          ?? NSImage())
-                                        .resizable()
-                                        .frame(width: 26, height: 26)
-                                    Text(extra.name)
-                                        .font(.system(size: 9.5, weight: .medium))
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(extra.isHidden ? Color.orange.opacity(0.16) : Color.white.opacity(0.06)))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(extra.isHidden ? Color.orange.opacity(0.5) : .clear, lineWidth: 1))
-                            }
-                            .buttonStyle(IslandPressStyle())
-                            .help(extra.name)
-                        }
-                    }
-                }
-                .frame(maxHeight: 200)
+                MenuExtraList(extras: extras)
             }
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, minHeight: 72)
+                .accessibilityLabel("Looking for icons")
         }
-        .task { await load() }
+    }
+
+    private func allow() {
+        IslandCenter.shared.collapse()
+        MenuBarExtras.askForAccess()
     }
 
     private func load() async {
-        guard trusted else { return }
-        let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first
-        guard let screen else { return }
-        // Accessibility uses top-left coordinates from the main display; x is the same as AppKit's.
-        let geometry = NotchGeometry.of(screen)
-        let half = max(geometry.notchWidth, 1) / 2
-        let minX = screen.frame.midX - half, maxX = screen.frame.midX + half, edge = screen.frame.maxX
-        let result = await Task.detached(priority: .userInitiated) {
-            MenuBarExtras.load(notchMinX: minX, notchMaxX: maxX, screenMaxX: edge)
-        }.value
-        extras = result
-        loaded = true
+        isAllowed = AXIsProcessTrusted()
+        guard isAllowed else { return }
+        let found = await MenuBarExtras.load(MenuBarExtras.displays())
+        guard !Task.isCancelled else { return }
+        extras = found
+    }
+}
+
+/// The hidden icons, then the rest.
+private struct MenuExtraList: View {
+    let extras: [MenuExtra]
+
+    var body: some View {
+        let hidden = extras.filter(\.isHidden)
+        let visible = extras.filter { !$0.isHidden }
+        FittedScroll(maxHeight: 260) {
+            VStack(alignment: .leading, spacing: IslandTheme.spaceM) {
+                if hidden.isEmpty {
+                    heading("Nothing is hidden right now")
+                } else {
+                    MenuExtraGroup(title: "Hidden by the notch", extras: hidden)
+                }
+                if !visible.isEmpty {
+                    MenuExtraGroup(title: "Also in the menu bar", extras: visible)
+                }
+            }
+        }
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(IslandTheme.font(.body))
+            .foregroundStyle(IslandTheme.ink)
+    }
+}
+
+private struct MenuExtraGroup: View {
+    let title: String
+    let extras: [MenuExtra]
+    private let columns = [GridItem(.adaptive(minimum: 76), spacing: IslandTheme.rowSpacing)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: IslandTheme.rowSpacing) {
+            Text(title)
+                .font(IslandTheme.font(.caption))
+                .foregroundStyle(IslandTheme.inkFaint)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, spacing: IslandTheme.rowSpacing) {
+                ForEach(extras) { MenuExtraTile(extra: $0) }
+            }
+        }
+    }
+}
+
+private struct MenuExtraTile: View {
+    let extra: MenuExtra
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            VStack(spacing: IslandTheme.spaceXS) {
+                Image(nsImage: AppIconCache.icon(for: extra.appPath ?? ""))
+                    .resizable()
+                    .frame(width: 26, height: 26)
+                Text(extra.name)
+                    .font(IslandTheme.font(.caption))
+                    .foregroundStyle(IslandTheme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, IslandTheme.spaceS)
+            .frame(maxWidth: .infinity)
+            .islandCard(hovering ? IslandTheme.surfaceHover : IslandTheme.surface)
+            .contentShape(RoundedRectangle(cornerRadius: IslandTheme.cardRadius, style: .continuous))
+        }
+        .buttonStyle(IslandPressStyle())
+        .onHover { hovering = $0 }
+        .animation(IslandTheme.hover, value: hovering)
+        .help(extra.name)
+        .accessibilityLabel(extra.name)
+    }
+
+    private func open() {
+        IslandCenter.shared.collapse()
+        MenuBarExtras.press(extra)
     }
 }

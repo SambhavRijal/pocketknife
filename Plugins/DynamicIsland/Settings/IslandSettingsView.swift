@@ -136,6 +136,7 @@ struct IslandSettingsView: View {
                 Toggle("Keep the pill showing when nothing is live", isOn: $settings.config.pillAtRest)
             }
             pointsSlider("Open width", value: $settings.config.openWidth, range: 360...700, step: 10)
+            resetWidthRow
             pointsSlider("Open height (minimum)", value: $settings.config.openMinHeight, range: 0...360,
                          step: 10, zeroLabel: "Fit")
             LabeledContent("Pill size") {
@@ -160,13 +161,30 @@ struct IslandSettingsView: View {
             Toggle("Soft glow in the album's colour", isOn: $settings.config.glow)
             Toggle("Magnetic: swells as the pointer comes near", isOn: $settings.config.magnetic)
             Toggle("Timers and downloads trace their progress around the island", isOn: $settings.config.outlineProgress)
-            Toggle("Companion: a little friend beside the island", isOn: $settings.config.companion)
+            Toggle("Companion: a little face when something needs you or has finished", isOn: $settings.config.companion)
             Toggle("Shadow when open", isOn: $settings.config.shadow)
+            Toggle(isOn: $settings.config.privacyDots) {
+                Text("Camera and microphone dots")
+                Text("A green or orange dot on every island while one is in use.")
+            }
         } header: {
             sectionHeader("Look", reset: .look)
         } footer: {
             Text("Pick \"Drop-down only\" on a MacBook Pro that has Apple's own Dynamic Island: nothing is drawn over it, and the island opens as a drop-down under the menu bar.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Only there when the width was changed, or saved before the default did.
+    @ViewBuilder
+    private var resetWidthRow: some View {
+        let standard = IslandConfig().openWidth
+        if settings.config.openWidth != standard {
+            LabeledContent {
+                Button("Reset Width") { settings.config.openWidth = standard }.controlSize(.small)
+            } label: {
+                Text("The standard width is \(Int(standard)) pt.").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -182,6 +200,10 @@ struct IslandSettingsView: View {
                 secondsSlider("Hover delay", value: $settings.config.hoverDelay, range: 0...1)
             }
             secondsSlider("Close after the pointer leaves", value: $settings.config.closeDelay, range: 0...2)
+            Toggle(isOn: $settings.config.avoidMenuBarIcons) {
+                Text("Keep clear of menu bar icons")
+                Text("The island stops before the nearest icon or menu, so you can always click them.")
+            }
             Toggle("Close when clicking elsewhere", isOn: $settings.config.clickOutsideCloses)
             Toggle("Swipe up or down on it to dismiss", isOn: $settings.config.swipeToDismiss)
             Toggle("Swipe sideways to switch activity", isOn: $settings.config.swipeToSwitch)
@@ -225,7 +247,11 @@ struct IslandSettingsView: View {
                     .disabled(panel == .activities)
                 }
             }
-            Picker("Open on", selection: $settings.config.defaultPanel) {
+            Toggle(isOn: $settings.config.rememberTab) {
+                Text("Remember the last tab")
+                Text("The island opens on the tab you used last.")
+            }
+            Picker(settings.config.rememberTab ? "Otherwise open on" : "Open on", selection: $settings.config.defaultPanel) {
                 Text("What's live (automatic)").tag(ExpandedPanel?.none)
                 ForEach(ExpandedPanel.allCases) { Text($0.title).tag(ExpandedPanel?.some($0)) }
             }
@@ -403,16 +429,27 @@ struct KindOptionsView: View {
                 }
                 Spacer()
                 Button("Try It") { IslandSamples.show(kind) }
-                    .disabled(!settings.isOn(kind))
+                    .disabled(!canTry)
             }
         }
         .padding(.leading, 4)
+    }
+
+    /// Questions from Claude have their own switch, so their sample works with messages off.
+    private var canTry: Bool {
+        settings.isOn(kind) || (kind == .inbox && settings.config.enabled && settings.config.inbox.askInIsland)
     }
 
     @ViewBuilder
     private var featureOptions: some View {
         switch kind {
         case .nowPlaying:
+            Picker(selection: $settings.config.nowPlaying.look) {
+                ForEach(NowPlayingLook.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Text("Player look")
+                Text("The record turns while music plays; the cover stays still.")
+            }
             Toggle("Album artwork", isOn: $settings.config.nowPlaying.showArtwork)
             Toggle("Bars follow the music (listens through Screen Recording)", isOn: $settings.config.musicReactiveBars)
             Picker("Waveform", selection: $settings.config.nowPlaying.waveform) {
@@ -469,13 +506,22 @@ struct KindOptionsView: View {
                     value: $settings.config.timer.pomodoroBreak, in: 1...30, step: 1)
             Toggle("Sound when a timer ends", isOn: $settings.config.timer.endSound)
         case .microphone, .camera:
-            Text("Shows a dot while any app uses it. macOS doesn't tell other apps which one.")
+            Text(settings.config.privacyDots
+                 ? "Already shown as a small dot. Turn off the dots under Look to show it as an activity instead."
+                 : "Shows while any app uses it. macOS doesn't tell other apps which one.")
                 .font(.caption).foregroundStyle(.secondary)
         case .calendar:
             LabeledContent("Heads-up") {
                 HStack {
                     Slider(value: $settings.config.calendar.leadMinutes, in: 1...30, step: 1)
                     Text("\(Int(settings.config.calendar.leadMinutes)) min before").frame(width: 100)
+                }
+            }
+            Stepper(value: $settings.config.calendar.daysAhead, in: 1...7, step: 1) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Days ahead: \(Int(settings.config.calendar.daysAhead))")
+                    Text("How many days after today the Calendar tab lists.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Toggle("Only meetings with a video link", isOn: $settings.config.calendar.onlyWithLinks)
@@ -517,8 +563,13 @@ struct KindOptionsView: View {
                 .font(.caption).foregroundStyle(.secondary)
         case .inbox:
             Toggle("Open the island when a message arrives", isOn: $settings.config.inbox.autoExpand)
+            AskSettingsView()
             InboxHelp()
         case .clipboard:
+            Toggle(isOn: $settings.config.announceEveryCopy) {
+                Text("Every copy")
+                Text("Also shows plain text, files and links, not only colours, sums and images.")
+            }
             Text("Copies from password managers are never shown. Text from images is read on this Mac; nothing is uploaded unless you ask Claude.")
                 .font(.caption).foregroundStyle(.secondary)
         case .screenshot:

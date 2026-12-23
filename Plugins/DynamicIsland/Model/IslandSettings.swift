@@ -17,6 +17,11 @@ final class IslandSettings {
         didSet {
             guard config != oldValue else { return }
             save()
+            // Remembering a tab happens on every tab click and changes nothing else, so it
+            // mustn't rebuild the windows or restart sources.
+            var before = oldValue
+            before.lastPanel = config.lastPanel
+            guard config != before else { return }
             IslandController.shared.settingsChanged(from: oldValue)
         }
     }
@@ -83,18 +88,22 @@ final class IslandSettings {
             c.smallNotchWidth = fresh.smallNotchWidth; c.smallNotchHeight = fresh.smallNotchHeight; c.textScale = fresh.textScale; c.glow = fresh.glow
             c.magnetic = fresh.magnetic; c.outlineProgress = fresh.outlineProgress; c.companion = fresh.companion
             c.motion = fresh.motion; c.shadow = fresh.shadow; c.rest = fresh.rest
+            c.privacyDots = fresh.privacyDots
         case .behaviour:
             c.openTrigger = fresh.openTrigger; c.hoverDelay = fresh.hoverDelay; c.closeDelay = fresh.closeDelay
             c.clickOutsideCloses = fresh.clickOutsideCloses; c.swipeToDismiss = fresh.swipeToDismiss
             c.swipeToSwitch = fresh.swipeToSwitch; c.hapticOnOpen = fresh.hapticOnOpen
             c.displays = fresh.displays; c.fullScreen = fresh.fullScreen; c.hideFromCapture = fresh.hideFromCapture
+            c.avoidMenuBarIcons = fresh.avoidMenuBarIcons
         case .layout:
             c.panelOrder = fresh.panelOrder; c.hiddenPanels = fresh.hiddenPanels; c.defaultPanel = fresh.defaultPanel
+            c.rememberTab = fresh.rememberTab; c.lastPanel = fresh.lastPanel
         case .features:
             c.nowPlaying = fresh.nowPlaying; c.hud = fresh.hud; c.battery = fresh.battery
             c.bluetooth = fresh.bluetooth; c.timer = fresh.timer; c.notifications = fresh.notifications
             c.calendar = fresh.calendar; c.shelf = fresh.shelf; c.downloads = fresh.downloads
             c.runaway = fresh.runaway; c.inbox = fresh.inbox
+            c.announceEveryCopy = fresh.announceEveryCopy
         }
         config = c
     }

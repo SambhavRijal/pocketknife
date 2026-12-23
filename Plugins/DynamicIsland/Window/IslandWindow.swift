@@ -25,13 +25,37 @@ final class IslandPanel: NSPanel {
     /// Text fields showing in the island (Claude, Notes). Only then can it take the keyboard.
     var keyHolders = 0
 
-    override var canBecomeKey: Bool { keyHolders > 0 }
+    /// And only once the person is really using the island, never because the pointer brushed it.
+    override var canBecomeKey: Bool { keyHolders > 0 && IslandCenter.shared.isEngaged }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        // A click inside the open island. The click that opens it comes while it's still closed.
+        if event.type == .leftMouseDown {
+            IslandCenter.shared.engage()
+            // A text field that was showing before the click can have the keyboard now.
+            if canBecomeKey, !isKeyWindow { makeKey() }
+        }
+        super.sendEvent(event)
+    }
 }
 
-/// Hosting view that takes the first click and reports trackpad swipes.
+/// Hosting view that takes the first click, reports trackpad swipes, and only accepts the pointer
+/// on the island itself. The system already passes clicks on transparent pixels to whatever is
+/// below; this also turns away faint pixels such as the shadow's.
 final class IslandHostingView<Content: View>: NSHostingView<Content> {
     var onScroll: ((NSEvent) -> Void)?
+    /// Whether a point (from the window's top-left) is on the island.
+    var isOnIsland: (@MainActor (CGPoint) -> Bool)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let isOnIsland {
+            var local = convert(point, from: superview)
+            if !isFlipped { local.y = bounds.height - local.y }
+            guard isOnIsland(local) else { return nil }
+        }
+        return super.hitTest(point)
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -48,6 +72,24 @@ final class IslandDisplayModel {
     var geometry: NotchGeometry
     var style: IslandStyle
     var isFullScreen = false
+    /// The pointer is on the island (a small "peek" grow).
+    var isHovering = false
+    /// The camera and microphone dots showing.
+    var dots = PrivacyDotState()
+    /// The panel's left edge on screen.
+    var windowMinX: CGFloat = 0
+    /// Height of the open island as last laid out, for telling where the pointer is.
+    @ObservationIgnored var openHeight: CGFloat = 0
+
+    /// Whether a screen point (AppKit coordinates) is on this island.
+    func isOnIsland(screenPoint point: CGPoint) -> Bool {
+        isOnIsland(CGPoint(x: point.x - windowMinX, y: geometry.screenFrame.maxY - point.y))
+    }
+
+    /// The same for a point measured from the panel's top-left corner.
+    func isOnIsland(_ point: CGPoint) -> Bool {
+        IslandLayout(display: self).contains(point, openHeight: openHeight)
+    }
 
     init(displayID: CGDirectDisplayID, geometry: NotchGeometry, style: IslandStyle) {
         self.displayID = displayID
@@ -60,7 +102,7 @@ final class IslandDisplayModel {
 @MainActor
 final class IslandWindowController {
     /// The panel's size: room for the widest open island, its bubbles and its shadow.
-    static let panelSize = CGSize(width: 760, height: 420)
+    static let panelSize = CGSize(width: 760, height: 520)
 
     let model: IslandDisplayModel
     private let panel = IslandPanel()
@@ -75,6 +117,7 @@ final class IslandWindowController {
         host.onScroll = { [weak self] event in
             MainActor.assumeIsolated { self?.handleScroll(event) }
         }
+        host.isOnIsland = { [weak model = self.model] point in model?.isOnIsland(point) ?? false }
         panel.contentView = host
         applySharing()
         layout()
@@ -97,11 +140,16 @@ final class IslandWindowController {
     private func layout() {
         let frame = model.geometry.screenFrame
         let size = Self.panelSize
-        let origin = CGPoint(x: (frame.midX - size.width / 2).rounded(), y: frame.maxY - size.height)
+        // Whole points only; the island itself makes up for any half point, so it stays exactly
+        // on the notch.
+        let origin = CGPoint(x: (model.geometry.notchMidX - size.width / 2).rounded(), y: frame.maxY - size.height)
+        if model.windowMinX != origin.x { model.windowMinX = origin.x }
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
     }
 
     func close() {
+        model.isHovering = false
+        IslandCenter.shared.setHovering(false, on: displayID)
         panel.orderOut(nil)
         panel.contentView = nil
     }

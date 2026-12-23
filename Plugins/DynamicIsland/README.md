@@ -1,64 +1,58 @@
-# Dynamic Island
+# Installable tools
 
-An installable Tool Store tool that turns the notch into a live island. It only uses what
-PocketknifeKit already offers (`PKKitAPI = 1`), so it loads into Pocketknife like any other tool.
+Tools in this folder aren't built into Pocketknife. Each one is a loadable `.bundle` that people
+install from **Settings ▸ Tool Store**, which downloads it, checks it, and loads it while the app
+is running.
 
-## Layout
+## How a tool is put together
 
 ```
-DynamicIslandPlugin.swift / DynamicIslandModule.swift   entry point, Settings page, Quick Panel actions
-Model/     IslandConfig (every setting, presets, tolerant decoding), IslandSettings (saved JSON),
-           IslandActivity (what an activity is), IslandCenter (which one shows, open/closed)
-Window/    NotchGeometry, IslandWindow (panel + per-display controller), IslandController
-           (windows per display, starts/stops sources to match settings, full screen, shortcuts)
-Views/     IslandShape, GlyphView (+ Core Animation waveform), IslandRootView, IslandExpandedView
-Sources/   one file per thing the island watches; each starts only when its feature is on
-Settings/  the Settings page, Try It samples, the popover's Utilities panel
-Resources/Island/island-notify   command-line helper for scripts, Shortcuts and coding agents
+Plugins/<Tool>/
+  <Tool>Plugin.swift     entry point: @objc(PK<Tool>Plugin) class conforming to PocketknifePluginEntry
+  <Tool>Module.swift     a PocketknifeModule: its tiles, Utilities row, Settings page, Quick Panel actions
+  …                      the tool's own code
+  Resources/             files copied into the bundle (load them with Bundle(for: <Tool>Plugin.self))
+  store.json             how the Tool Store lists it (name, summary, symbol, colour, category, permissions)
 ```
 
-## Performance rules
+A tool only imports **PocketknifeKit** (which also brings KeyboardShortcuts). It never names the
+app's own types; for things like closing the popover or opening Settings it uses `PocketknifeHost`.
 
-- No polling. Everything is pushed by the system: IOKit power notifications, CoreAudio and
-  CoreMediaIO listeners, IOBluetooth notifications, EventKit change notifications, file-system
-  events, distributed notifications, and one long-lived mediaremote-adapter stream.
-  The one exception is the Runaway App Alert (every 30 s, off by default).
-- A feature that's switched off is stopped by `IslandController.applySources()`, so it costs
-  nothing.
-- The waveform is a Core Animation animation (runs in the window server). Counters are
-  system-drawn timer text. Progress and lyrics redraw only while the island is open.
-- The window is never resized while animating; the shape animates inside a fixed transparent
-  panel, and clicks on its transparent parts pass through to what's below.
-- Windows and sources are rebuilt after wake and display changes.
+## Adding a tool
 
-Check it with Activity Monitor's Energy tab, or `top -stats pid,command,cpu,idlew -o cpu`,
-and the CPU line on the Settings page.
+1. Create `Plugins/<Tool>/` with the files above (copy `Plugins/KeyboardSounds` as a template).
+2. Add a `<Tool>Plugin` bundle target to `project.yml`, copying `KeyboardSoundsPlugin`: change
+   the paths, `PRODUCT_NAME`, bundle id, `NSPrincipalClass` and `PKPluginID`.
+   Also add it to the app's dependencies (`link: false`, `embed: false`) so ⌘B builds it.
+3. `xcodegen generate`, build, then in a **Debug** run open Settings ▸ Tool Store ▸
+   *Local builds* ▸ **Install This Build**.
 
-## Now Playing from every app
+## Publishing
 
-Since macOS 15.4 apps can't read Now Playing directly. Without extra setup the island supports
-Music and Spotify. For every app (browsers too), run:
+Pushing a version tag runs the release workflow, which builds every tool with
+`Scripts/package-tools.sh`, signs it with the same certificate as the app, and attaches
+`catalog.json` plus one zip per tool to the GitHub Release. The app reads the catalog from
+`releases/latest/download/catalog.json`.
+
+Tools also update on their own, without an app release: pushing a change under `Plugins/` to
+`main` runs `.github/workflows/tools.yml`, which rebuilds the tools and replaces `catalog.json`
+and the zips on the latest release. Versions are automatic — `Scripts/package-tools.sh` takes the
+major.minor of the tool's `MARKETING_VERSION` and adds one patch step per commit that changed
+`Plugins/<Tool>/`, so every pushed change shows **Update** in the store. The latest commit's
+message (subject and bullet lines) becomes the store's *What's New*, unless `store.json` has its
+own `whatsNew`. Raise `MARKETING_VERSION` by hand only for a bigger jump (1.0.x → 1.1.0).
+
+If PocketknifeKit changed since the latest release, the workflow skips publishing: tools built
+against the new Kit need the new app, so they go out with the next `v*` tag instead.
+
+If a change to PocketknifeKit would break already-built tools, raise
+`PocketknifeKitInfo.apiVersion` (and `PKKitAPI` in every tool target). Older apps then show
+those tools as needing a Pocketknife update instead of loading them.
+
+## Testing a catalog locally
 
 ```sh
-brew install cmake
-Scripts/fetch-mediaremote-adapter.sh
+Scripts/package-tools.sh "file://$PWD/build-store"
+defaults write com.sambhavrijal.Pocketknife store.catalogURL "file://$PWD/build-store/catalog.json"
+# undo: defaults delete com.sambhavrijal.Pocketknife store.catalogURL
 ```
-
-This puts [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) in
-`Resources/Island/MediaRemoteAdapter/`, which ships with the bundle on the next build.
-
-## Needs from the app
-
-Bluetooth and Calendar access need keys in Pocketknife's own Info.plist
-(`NSBluetoothAlwaysUsageDescription`, `NSCalendarsFullAccessUsageDescription`) and the
-calendars entitlement. Those were added in Pocketknife 0.3. On older builds those two features
-show "Needs a newer Pocketknife" and stay off, instead of crashing the app.
-
-## Posting from scripts and agents
-
-```sh
-island-notify --title "Build" --message "Finished in 42 s" --symbol hammer.fill --color green
-```
-
-Settings ▸ Dynamic Island ▸ Scripts, Shortcuts & AI Agents has buttons that copy the helper's
-path and a ready-made Claude Code hook.

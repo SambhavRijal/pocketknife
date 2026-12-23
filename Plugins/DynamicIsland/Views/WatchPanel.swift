@@ -13,10 +13,10 @@ struct WatchPanel: View {
                         .foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Watch any part of any window")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(IslandTheme.font(.label))
                         Text("A build log, a progress bar, a price, a chat. The island tells you when it changes.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .font(IslandTheme.font(.caption))
+                            .foregroundStyle(IslandTheme.inkSoft)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -37,7 +37,7 @@ struct WatchPanel: View {
                 Spacer(minLength: 0)
                 if case .needsPermission(_) = source.status {
                     Text("Needs Screen Recording")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(IslandTheme.font(.caption))
                         .foregroundStyle(.orange)
                 }
             }
@@ -65,11 +65,11 @@ private struct WatcherRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(watcher.name)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(IslandTheme.font(.detail))
                     .lineLimit(1)
                 Text("\(watcher.appName) · \(watcher.status)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .font(IslandTheme.font(.caption))
+                    .foregroundStyle(IslandTheme.inkSoft)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     Menu {
@@ -78,14 +78,14 @@ private struct WatcherRow: View {
                         }
                     } label: {
                         Text(watcher.mode.title)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(IslandTheme.font(.caption))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                     if watcher.mode == .text {
                         TextField("word", text: $phrase)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 11))
+                            .font(IslandTheme.font(.caption))
                             .frame(width: 80)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
@@ -102,7 +102,7 @@ private struct WatcherRow: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
-        .background(watcher.mode == .text ? IslandKeyFocus() : nil)
+        .islandTyping(watcher.mode == .text)
         .onAppear { phrase = watcher.phrase }
     }
 }

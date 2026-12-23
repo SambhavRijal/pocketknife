@@ -8,7 +8,7 @@ enum IslandSamples {
         let center = IslandCenter.shared
         func sample(_ leading: IslandGlyph, _ trailing: IslandGlyph, _ title: String, _ subtitle: String? = nil) {
             center.show(IslandActivity(id: "sample:\(kind.rawValue)", kind: kind, leading: leading, trailing: trailing,
-                                       title: title, subtitle: subtitle, isTransient: true), seconds: 3.5)
+                                       title: title, subtitle: subtitle, isTransient: true), seconds: 3.5, evenIfOff: true)
         }
         switch kind {
         case .nowPlaying:
@@ -28,7 +28,7 @@ enum IslandSamples {
         case .lowBattery:
             sample(.symbol("battery.25percent", .red), .battery(0.12, false), "Low Battery", "About 25 min left")
         case .bluetooth:
-            sample(.symbol("airpodspro", .white), .ring(0.84, .green), "AirPods Pro", "L 84%  ·  R 86%  ·  Case 60%")
+            sample(.symbol("airpodspro", .white), .ring(0.84, .green), "AirPods Pro", "Left 84%, right 86%, case 60%")
         case .timer:
             TimerSource.shared.startCountdown(minutes: 10.0 / 60, label: "Sample timer")
         case .microphone:
@@ -36,7 +36,7 @@ enum IslandSamples {
         case .camera:
             sample(.dot(.green), .symbol("video.fill", .green), "Camera in use")
         case .calendar:
-            sample(.symbol("video.fill", .red), .countdown(Date().addingTimeInterval(300), .white), "Design review", "10:00 – 10:30")
+            sample(.symbol("video.fill", .red), .countdown(Date().addingTimeInterval(300), .white), "Design review", "10:00 to 10:30")
         case .shelf:
             center.expand(panel: .shelf)
         case .download:
@@ -45,6 +45,10 @@ enum IslandSamples {
             sample(.appIcon("com.apple.MobileSMS"), .dot(.red), "Messages", "See you at 6!")
         case .runaway:
             sample(.symbol("flame.fill", .red), .text("180%", .red), "Sample app is using a lot of CPU")
+        case .inbox where IslandSettings.shared.config.inbox.askInIsland:
+            // How a waiting question looks from outside. Only the look: nothing here can be answered.
+            sample(.symbol("sparkle", AgentSession.Tool.claude.color), .symbol("hand.raised.fill", .orange),
+                   "Sample: Claude wants to run a command", "sample-project")
         case .inbox:
             sample(.symbol("sparkles", .purple), .symbol("bell.fill", .purple), "Claude Code", "Needs your input")
         case .clipboard:
@@ -52,9 +56,10 @@ enum IslandSamples {
         case .watch:
             sample(.symbol("eye.circle.fill", .orange), .symbol("bell.fill", .orange), "Build log changed", "Xcode")
         case .agents:
-            sample(.symbol("sparkle", .orange), .text("2", .orange), "Claude is working", "pocketknife")
+            sample(.symbol("checkmark.circle.fill", .green), .symbol("sparkle", AgentSession.Tool.claude.color),
+                   "Claude finished in sample-project", "12k tokens today")
         case .screenshot:
-            sample(.symbol("camera.viewfinder", .white), .symbol("text.viewfinder", .white), "Screenshot", "Copy Text · Ask Claude · Shelf")
+            sample(.symbol("camera.viewfinder", .white), .symbol("text.viewfinder", .white), "Screenshot", "Copy Text, Ask Claude or Shelf")
         }
     }
 }

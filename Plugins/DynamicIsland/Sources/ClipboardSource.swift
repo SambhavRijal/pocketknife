@@ -2,9 +2,10 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Notices what you copy and offers the one thing you'd do next: a colour gets a swatch and
-/// code-ready formats, a sum gets its answer, a link gets Open, text gets Explain and Fix, an
-/// image gets Copy Text (read on this Mac). Copies from password managers are never shown.
+/// Notices what you copy when it can add something: a colour gets a swatch and code-ready formats, a
+/// sum gets its answer, an image gets Copy Text (read on this Mac). Everything else stays quiet unless
+/// "Every copy" is on; then a link gets Open, text gets Explain and Fix, and files get Shelf and
+/// AirDrop. Copies from password managers are never shown.
 ///
 /// macOS has no clipboard notification, so this reads one integer (the change count) twice a
 /// second; the clipboard itself is only read when that number moves.
@@ -77,7 +78,7 @@ final class ClipboardSource: IslandSource {
 
         if let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !files.isEmpty {
-            announce(files: files)
+            if everyCopy { announce(files: files) }
         } else if board.string(forType: .string) == nil, let image = NSImage(pasteboard: board) {
             announce(image: image)
         } else if let text = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -85,6 +86,8 @@ final class ClipboardSource: IslandSource {
             announce(text: text)
         }
     }
+
+    private var everyCopy: Bool { IslandSettings.shared.config.announceEveryCopy }
 
     private func show(_ leading: IslandGlyph, _ trailing: IslandGlyph, _ title: String, _ subtitle: String? = nil,
                       actions: [IslandAction]) {
@@ -112,6 +115,7 @@ final class ClipboardSource: IslandSource {
                  }])
             return
         }
+        guard everyCopy else { return }
         if !text.contains(where: \.isWhitespace), let url = URL(string: text),
            let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", let host = url.host {
             let short = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
@@ -175,7 +179,7 @@ enum LiveText {
         if trimmed.isEmpty {
             IslandCenter.shared.show(IslandActivity(
                 id: "livetext", kind: .clipboard, leading: .symbol("text.viewfinder", .orange),
-                trailing: .symbol("xmark", .orange), title: "No text found", isTransient: true), seconds: 2.5)
+                trailing: .symbol("xmark", .orange), title: "No text found", isTransient: true), seconds: 2.5, evenIfOff: true)
             return
         }
         ClipboardSource.shared.copy(trimmed)
@@ -183,7 +187,7 @@ enum LiveText {
         IslandCenter.shared.show(IslandActivity(
             id: "livetext", kind: .clipboard, leading: .symbol("text.viewfinder", .green),
             trailing: .symbol("checkmark", .green), title: "Copied \(words) word\(words == 1 ? "" : "s") of text",
-            subtitle: String(trimmed.prefix(120)), isTransient: true), seconds: 3)
+            subtitle: String(trimmed.prefix(120)), isTransient: true), seconds: 3, evenIfOff: true)
     }
 }
 

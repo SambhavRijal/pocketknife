@@ -3,7 +3,7 @@ import SwiftUI
 
 /// How the companion feels.
 enum CompanionMood: Equatable {
-    case idle, happy, cheer, surprised, sleepy, thinking, vibing, alert
+    case idle, happy, cheer, surprised, sleepy, thinking, vibing, alert, asking
 
     static func `for`(_ activity: IslandActivity) -> CompanionMood {
         switch activity.kind {
@@ -27,6 +27,7 @@ enum CompanionMood: Equatable {
         case .sleepy: Color(red: 0.6, green: 0.6, blue: 0.7)
         case .thinking: Color(red: 0.85, green: 0.6, blue: 0.45)
         case .vibing: Color(red: 0.6, green: 0.9, blue: 0.7)
+        case .asking: IslandTheme.attention
         case .alert: Color(red: 1, green: 0.55, blue: 0.4)
         }
     }
@@ -39,7 +40,8 @@ struct CompanionView: View {
     let mood: CompanionMood
     let size: CGFloat
     /// Where the island sits on screen, so the eyes can look at the pointer.
-    let anchor: CGPoint
+    var anchor: CGPoint = .zero
+    var still = false
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20)) { context in

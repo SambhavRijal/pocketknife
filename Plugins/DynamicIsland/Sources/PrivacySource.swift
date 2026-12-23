@@ -3,8 +3,12 @@ import CoreMediaIO
 import Foundation
 import Observation
 
-/// A dot while any app uses the microphone or a camera, from CoreAudio and CoreMediaIO
-/// "is running somewhere" listeners. No polling, no permission.
+/// Knows when any app uses a microphone or a camera, from CoreAudio and CoreMediaIO listeners.
+/// No polling, no permission, and it never opens a camera or microphone itself.
+///
+/// It feeds two things: the small dots (`micInUse`, `cameraInUse`, on every island) and the
+/// microphone and camera activities, which only show when switched on. Every camera and every real
+/// microphone counts, built in, plugged in or an iPhone, and so do ones connected later.
 @Observable
 @MainActor
 final class PrivacySource: IslandSource {
@@ -15,39 +19,41 @@ final class PrivacySource: IslandSource {
     private(set) var micInUse = false
     private(set) var cameraInUse = false
 
-    @ObservationIgnored private var inputDevice: AudioObjectID = 0
-    @ObservationIgnored private var defaultInputListener: AudioObjectPropertyListenerBlock?
-    @ObservationIgnored private var micListener: AudioObjectPropertyListenerBlock?
-    @ObservationIgnored private var cameraListeners: [(CMIOObjectID, CMIOObjectPropertyListenerBlock)] = []
+    /// What a listener was added to, so exactly that can be removed again.
+    private struct AudioListener {
+        let object: AudioObjectID
+        let address: AudioObjectPropertyAddress
+        let proc: AudioObjectPropertyListenerProc
+    }
+
+    @ObservationIgnored private var micListeners: [AudioListener] = []
+    /// Devices that only record: running means recording.
+    @ObservationIgnored private var microphones: [AudioObjectID] = []
+    /// Devices that also play (most audio interfaces): running may just mean music.
+    @ObservationIgnored private var combinedDevices: [AudioObjectID] = []
+    @ObservationIgnored private var cameras: [CMIOObjectID] = []
+
+    private static let system = AudioObjectID(kAudioObjectSystemObject)
+    private static let cameraSystem = CMIOObjectID(kCMIOObjectSystemObject)
 
     private init() {}
 
     func start() {
-        guard status == .off else { return }
-        var address = AudioHUDSource.address(kAudioHardwarePropertyDefaultInputDevice)
-        let listener: AudioObjectPropertyListenerBlock = { _, _ in
-            MainActor.assumeIsolated { PrivacySource.shared.bindMicrophone() }
+        guard status == .off else {
+            publish() // one of the activities may have been switched on just now
+            return
         }
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
-        defaultInputListener = listener
-        bindMicrophone()
-        bindCameras()
         status = .running
+        listenForDevices(true)
+        bindMicrophones()
+        bindCameras()
     }
 
     func stop() {
         guard status != .off else { return }
-        unbindMicrophone()
-        if let defaultInputListener {
-            var address = AudioHUDSource.address(kAudioHardwarePropertyDefaultInputDevice)
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, defaultInputListener)
-        }
-        defaultInputListener = nil
-        for (device, block) in cameraListeners {
-            var address = Self.cameraRunningAddress
-            CMIOObjectRemovePropertyListenerBlock(device, &address, .main, block)
-        }
-        cameraListeners = []
+        listenForDevices(false)
+        unbindMicrophones()
+        unbindCameras()
         micInUse = false
         cameraInUse = false
         status = .off
@@ -55,102 +61,213 @@ final class PrivacySource: IslandSource {
         IslandCenter.shared.end(kind: .camera)
     }
 
+    /// Devices coming and going.
+    private func listenForDevices(_ on: Bool) {
+        var audio = AudioHUDSource.address(kAudioHardwarePropertyDevices)
+        var video = Self.cameraAddress(CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices))
+        if on {
+            AudioObjectAddPropertyListener(Self.system, &audio, microphonesChanged, nil)
+            CMIOObjectAddPropertyListener(Self.cameraSystem, &video, camerasChanged, nil)
+        } else {
+            AudioObjectRemovePropertyListener(Self.system, &audio, microphonesChanged, nil)
+            CMIOObjectRemovePropertyListener(Self.cameraSystem, &video, camerasChanged, nil)
+        }
+    }
+
     // MARK: - Microphone
 
-    private func bindMicrophone() {
-        unbindMicrophone()
-        var address = AudioHUDSource.address(kAudioHardwarePropertyDefaultInputDevice)
-        var id = AudioObjectID(0)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
-        inputDevice = id
-        guard id != 0 else { return }
-        var running = AudioHUDSource.address(kAudioDevicePropertyDeviceIsRunningSomewhere)
-        let listener: AudioObjectPropertyListenerBlock = { _, _ in
-            MainActor.assumeIsolated { PrivacySource.shared.updateMicrophone() }
+    fileprivate func bindMicrophones() {
+        unbindMicrophones()
+        guard status == .running else { return }
+        let running = AudioHUDSource.address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        for device in Self.objects(Self.system, AudioHUDSource.address(kAudioHardwarePropertyDevices)) {
+            guard Self.hasStreams(device, kAudioObjectPropertyScopeInput) else { continue }
+            // Virtual and grouped devices aren't microphones; the real one behind them reports itself.
+            let transport = Self.number(device, AudioHUDSource.address(kAudioDevicePropertyTransportType)) ?? 0
+            guard transport != kAudioDeviceTransportTypeVirtual, transport != kAudioDeviceTransportTypeAggregate else { continue }
+            if Self.hasStreams(device, kAudioObjectPropertyScopeOutput) {
+                combinedDevices.append(device)
+            } else {
+                microphones.append(device)
+            }
+            listen(device, running, microphoneStateChanged)
         }
-        AudioObjectAddPropertyListenerBlock(id, &running, .main, listener)
-        micListener = listener
+        // For a device that also plays, the apps themselves say whether they're recording.
+        if !combinedDevices.isEmpty {
+            let list = AudioHUDSource.address(kAudioHardwarePropertyProcessObjectList)
+            listen(Self.system, list, microphonesChanged)
+            for process in Self.objects(Self.system, list) {
+                listen(process, AudioHUDSource.address(kAudioProcessPropertyIsRunningInput), microphoneStateChanged)
+                listen(process, AudioHUDSource.address(kAudioProcessPropertyIsRunning), microphoneStateChanged)
+                listen(process, AudioHUDSource.address(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput),
+                       microphoneStateChanged)
+            }
+        }
         updateMicrophone()
     }
 
-    private func unbindMicrophone() {
-        if let micListener, inputDevice != 0 {
-            var running = AudioHUDSource.address(kAudioDevicePropertyDeviceIsRunningSomewhere)
-            AudioObjectRemovePropertyListenerBlock(inputDevice, &running, .main, micListener)
-        }
-        micListener = nil
-        inputDevice = 0
+    private func listen(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress,
+                        _ proc: @escaping AudioObjectPropertyListenerProc) {
+        var copy = address
+        guard AudioObjectAddPropertyListener(object, &copy, proc, nil) == noErr else { return }
+        micListeners.append(AudioListener(object: object, address: address, proc: proc))
     }
 
-    private func updateMicrophone() {
-        var address = AudioHUDSource.address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+    private func unbindMicrophones() {
+        for listener in micListeners {
+            var address = listener.address
+            AudioObjectRemovePropertyListener(listener.object, &address, listener.proc, nil)
+        }
+        micListeners = []
+        microphones = []
+        combinedDevices = []
+    }
+
+    fileprivate func updateMicrophone() {
+        guard status == .running else { return }
+        let inUse = microphones.contains { Self.isRunning($0) }
+            || (combinedDevices.contains { Self.isRunning($0) } && Self.someAppIsRecording())
+        if inUse != micInUse { micInUse = inUse }
+        publish()
+    }
+
+    private static func isRunning(_ device: AudioObjectID) -> Bool {
+        (number(device, AudioHUDSource.address(kAudioDevicePropertyDeviceIsRunningSomewhere)) ?? 0) != 0
+    }
+
+    /// Whether any other app has audio input running. If macOS won't say, assume it does: a dot too
+    /// many is better than a missing one.
+    private static func someAppIsRecording() -> Bool {
+        let processes = objects(system, AudioHUDSource.address(kAudioHardwarePropertyProcessObjectList))
+        guard !processes.isEmpty else { return true }
+        let me = UInt32(getpid())
+        for process in processes {
+            let recording = number(process, AudioHUDSource.address(kAudioProcessPropertyIsRunningInput)) ?? 0
+            let pid = number(process, AudioHUDSource.address(kAudioProcessPropertyPID)) ?? 0
+            if recording != 0, pid != me { return true }
+        }
+        return false
+    }
+
+    // MARK: - CoreAudio helpers
+
+    private static func objects(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> [AudioObjectID] {
+        var address = address
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
+    /// A 32-bit value (all the ones read here are: flags, codes and process ids).
+    private static func number(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> UInt32? {
+        var address = address
         var value = UInt32(0)
         var size = UInt32(MemoryLayout<UInt32>.size)
-        AudioObjectGetPropertyData(inputDevice, &address, 0, nil, &size, &value)
-        let inUse = value != 0
-        guard inUse != micInUse else { return }
-        micInUse = inUse
-        if inUse {
-            IslandCenter.shared.show(IslandActivity(
-                kind: .microphone, leading: .dot(.orange), trailing: .symbol("mic.fill", .orange),
-                title: "Microphone in use"))
-        } else {
-            IslandCenter.shared.end(kind: .microphone)
-        }
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
+    private static func hasStreams(_ device: AudioObjectID, _ scope: AudioObjectPropertyScope) -> Bool {
+        var address = AudioHUDSource.address(kAudioDevicePropertyStreams, scope: scope)
+        var size: UInt32 = 0
+        return AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr && size > 0
     }
 
     // MARK: - Camera
 
-    private static var cameraRunningAddress: CMIOObjectPropertyAddress {
-        CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
+    private static func cameraAddress(_ selector: CMIOObjectPropertySelector) -> CMIOObjectPropertyAddress {
+        CMIOObjectPropertyAddress(mSelector: selector,
                                   mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
                                   mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
     }
 
-    private static func cameraDevices() -> [CMIOObjectID] {
-        var address = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
-                                                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-                                                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
-        var size: UInt32 = 0
-        let system = CMIOObjectID(kCMIOObjectSystemObject)
-        guard CMIOObjectGetPropertyDataSize(system, &address, 0, nil, &size) == 0, size > 0 else { return [] }
-        var devices = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size)
-        var used: UInt32 = 0
-        CMIOObjectGetPropertyData(system, &address, 0, nil, size, &used, &devices)
-        return devices
+    private static var cameraRunningAddress: CMIOObjectPropertyAddress {
+        cameraAddress(CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere))
     }
 
-    private func bindCameras() {
-        for device in Self.cameraDevices() {
+    private static func cameraDevices() -> [CMIOObjectID] {
+        var address = cameraAddress(CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices))
+        var size: UInt32 = 0
+        guard CMIOObjectGetPropertyDataSize(cameraSystem, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var devices = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size)
+        var used: UInt32 = 0
+        guard CMIOObjectGetPropertyData(cameraSystem, &address, 0, nil, size, &used, &devices) == noErr else { return [] }
+        return Array(devices.prefix(Int(used) / MemoryLayout<CMIOObjectID>.size))
+    }
+
+    fileprivate func bindCameras() {
+        unbindCameras()
+        guard status == .running else { return }
+        cameras = Self.cameraDevices()
+        for camera in cameras {
             var address = Self.cameraRunningAddress
-            let block: CMIOObjectPropertyListenerBlock = { _, _ in
-                MainActor.assumeIsolated { PrivacySource.shared.updateCamera() }
-            }
-            if CMIOObjectAddPropertyListenerBlock(device, &address, .main, block) == 0 {
-                cameraListeners.append((device, block))
-            }
+            CMIOObjectAddPropertyListener(camera, &address, cameraStateChanged, nil)
         }
         updateCamera()
     }
 
-    private func updateCamera() {
-        let inUse = cameraListeners.contains { listener in
-            let device = listener.0
+    private func unbindCameras() {
+        for camera in cameras {
+            var address = Self.cameraRunningAddress
+            CMIOObjectRemovePropertyListener(camera, &address, cameraStateChanged, nil)
+        }
+        cameras = []
+    }
+
+    fileprivate func updateCamera() {
+        guard status == .running else { return }
+        var inUse = false
+        for camera in cameras {
             var address = Self.cameraRunningAddress
             var value = UInt32(0)
             var used: UInt32 = 0
-            CMIOObjectGetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &value)
-            return value != 0
+            let result = CMIOObjectGetPropertyData(camera, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &value)
+            if result == noErr, value != 0 { inUse = true }
         }
-        guard inUse != cameraInUse else { return }
-        cameraInUse = inUse
-        if inUse {
-            IslandCenter.shared.show(IslandActivity(
-                kind: .camera, leading: .dot(.green), trailing: .symbol("video.fill", .green),
-                title: "Camera in use"))
-        } else {
-            IslandCenter.shared.end(kind: .camera)
+        if inUse != cameraInUse { cameraInUse = inUse }
+        publish()
+    }
+
+    // MARK: - Activities
+
+    /// Matches the two activities to the state. The center ignores a kind that's switched off.
+    private func publish() {
+        show(micInUse, .microphone, "Microphone in use", .dot(.orange), .symbol("mic.fill", .orange))
+        show(cameraInUse, .camera, "Camera in use", .dot(.green), .symbol("video.fill", .green))
+    }
+
+    private func show(_ inUse: Bool, _ kind: ActivityKind, _ title: String, _ leading: IslandGlyph, _ trailing: IslandGlyph) {
+        let isShown = IslandCenter.shared.activities[kind.rawValue] != nil
+        if inUse, !isShown {
+            IslandCenter.shared.show(IslandActivity(kind: kind, leading: leading, trailing: trailing, title: title))
+        } else if !inUse, isShown {
+            IslandCenter.shared.end(kind: kind)
         }
     }
+}
+
+// The C callbacks. CoreAudio and CoreMediaIO may call them on threads of their own, so each one only
+// hops to the main thread. They're plain functions, not blocks: Swift can wrap a closure in a new block
+// on every call, and then the listener that was added can't be found again to remove it.
+
+private let microphonesChanged: AudioObjectPropertyListenerProc = { _, _, _, _ in
+    DispatchQueue.main.async { MainActor.assumeIsolated { PrivacySource.shared.bindMicrophones() } }
+    return noErr
+}
+
+private let microphoneStateChanged: AudioObjectPropertyListenerProc = { _, _, _, _ in
+    DispatchQueue.main.async { MainActor.assumeIsolated { PrivacySource.shared.updateMicrophone() } }
+    return noErr
+}
+
+private let camerasChanged: CMIOObjectPropertyListenerProc = { _, _, _, _ in
+    DispatchQueue.main.async { MainActor.assumeIsolated { PrivacySource.shared.bindCameras() } }
+    return noErr
+}
+
+private let cameraStateChanged: CMIOObjectPropertyListenerProc = { _, _, _, _ in
+    DispatchQueue.main.async { MainActor.assumeIsolated { PrivacySource.shared.updateCamera() } }
+    return noErr
 }

@@ -51,6 +51,7 @@ final class NowPlayingSource: IslandSource {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var hideTask: Task<Void, Never>?
     @ObservationIgnored private var lastArtworkKey = ""
+    @ObservationIgnored private var helperFailures = 0
     @ObservationIgnored private var player: String? // "Music" or "Spotify" for the fallback
 
     private init() {}
@@ -78,6 +79,7 @@ final class NowPlayingSource: IslandSource {
         observers = []
         hideTask?.cancel()
         payload = [:]
+        helperFailures = 0
         buffer = Data()
         track = nil
         lastArtworkKey = ""
@@ -107,7 +109,10 @@ final class NowPlayingSource: IslandSource {
         process.standardError = FileHandle.nullDevice
         pipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil // the helper ended; it would be called again and again
+                return
+            }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { NowPlayingSource.shared.receive(data) }
             }
@@ -117,8 +122,10 @@ final class NowPlayingSource: IslandSource {
                 MainActor.assumeIsolated {
                     let source = NowPlayingSource.shared
                     guard source.status == .running, source.usesAdapter else { return }
-                    // Restart once after a crash, a little later.
+                    // Restart after a crash, a little later; if it keeps failing, use the fallback.
                     source.process = nil
+                    source.helperFailures += 1
+                    guard source.helperFailures < 4 else { return source.startNotifications() }
                     Task { @MainActor in
                         try? await Task.sleep(for: .seconds(3))
                         guard source.status == .running, source.process == nil,
@@ -138,6 +145,7 @@ final class NowPlayingSource: IslandSource {
     }
 
     private func receive(_ data: Data) {
+        helperFailures = 0
         buffer.append(data)
         while let newline = buffer.firstIndex(of: 0x0A) {
             let line = buffer[buffer.startIndex..<newline]
@@ -183,7 +191,7 @@ final class NowPlayingSource: IslandSource {
             tint: self.track?.tint ?? .white)
         if let base64 = p["artworkData"] as? String {
             let key = "\(track.identity)#\(base64.count)"
-            if key != lastArtworkKey, let data = Data(base64Encoded: base64), let image = NSImage(data: data) {
+            if key != lastArtworkKey || track.artwork == nil, let data = Data(base64Encoded: base64), let image = NSImage(data: data) {
                 lastArtworkKey = key
                 track.artwork = Self.downsample(image)
                 track.tint = Self.averageColor(of: image)
@@ -389,12 +397,16 @@ final class NowPlayingSource: IslandSource {
 
     // MARK: - Images
 
-    private static func downsample(_ image: NSImage, to side: CGFloat = 128) -> NSImage {
+    /// A square copy, big enough for the record. Wide pictures (video covers) are cropped, not squashed.
+    private static func downsample(_ image: NSImage, to side: CGFloat = 256) -> NSImage {
         let size = NSSize(width: side, height: side)
         let output = NSImage(size: size)
         output.lockFocus()
         NSGraphicsContext.current?.imageInterpolation = .high
-        image.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
+        let scale = side / max(1, min(image.size.width, image.size.height))
+        let drawn = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.draw(in: NSRect(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2, width: drawn.width, height: drawn.height),
+                   from: .zero, operation: .copy, fraction: 1)
         output.unlockFocus()
         return output
     }

@@ -28,9 +28,9 @@ enum IslandGlyph: Equatable {
         switch self {
         case .none: 0
         case .bar: 64
-        case .text(let string, _): min(96, max(26, CGFloat(string.count) * 7.2))
-        case .countdown, .stopwatch: 54
-        case .battery: 52
+        case .text(let string, _): min(104, max(26, CGFloat(string.count) * 7.8))
+        case .countdown, .stopwatch: 56
+        case .battery: 58
         default: 26
         }
     }

@@ -13,14 +13,14 @@ struct NotesPanel: View {
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
                     Text("Jot something down…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.35))
+                        .font(IslandTheme.font(.detail))
+                        .foregroundStyle(IslandTheme.inkFaint)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $text)
-                    .font(.system(size: 13))
+                    .font(IslandTheme.font(.detail))
                     .scrollContentBackground(.hidden)
                     .focused($focused)
             }
@@ -30,8 +30,8 @@ struct NotesPanel: View {
 
             HStack(spacing: 6) {
                 Text("\(words) word\(words == 1 ? "" : "s")")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .font(IslandTheme.font(.caption))
+                    .foregroundStyle(IslandTheme.inkFaint)
                 Spacer(minLength: 0)
                 if !text.isEmpty {
                     IslandChip(title: "Copy", symbol: "doc.on.doc") { ClipboardSource.shared.copy(text) }
@@ -42,12 +42,8 @@ struct NotesPanel: View {
                 }
             }
         }
-        .background(IslandKeyFocus())
-        .onAppear {
-            IslandCenter.shared.holdOpen += 1
-            focused = true
-        }
-        .onDisappear { IslandCenter.shared.holdOpen -= 1 }
-        .onExitCommand { IslandCenter.shared.collapse() }
+        .islandTyping()
+        .onAppear { focused = true }
+        .onChange(of: IslandCenter.shared.isEngaged) { _, engaged in if engaged { focused = true } }
     }
 }

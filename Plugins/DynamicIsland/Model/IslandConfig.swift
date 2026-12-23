@@ -171,6 +171,10 @@ struct KindOptions: Codable, Equatable {
     var seconds: Double
     var sound: Bool
     var haptic: Bool = false
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case isOn, display, seconds, sound, haptic
+    }
 }
 
 // MARK: - Look and behaviour
@@ -314,6 +318,18 @@ enum WaveformStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// How the music panel shows the artwork.
+enum NowPlayingLook: String, Codable, CaseIterable, Identifiable {
+    case disc, cover
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .disc: "Spinning record"
+        case .cover: "Album cover"
+        }
+    }
+}
+
 enum IslandPreset: String, CaseIterable, Identifiable {
     case minimal, balanced, everything, custom
     var id: String { rawValue }
@@ -335,6 +351,7 @@ enum IslandPreset: String, CaseIterable, Identifiable {
 // MARK: - Per-feature options
 
 struct NowPlayingOptions: Codable, Equatable {
+    var look: NowPlayingLook = .disc
     var showArtwork = true
     var waveform: WaveformStyle = .tinted
     var scrubber = true
@@ -345,6 +362,10 @@ struct NowPlayingOptions: Codable, Equatable {
     var hideAfterPausedMinutes: Double = 5
     /// Bundle ids to ignore (e.g. a browser).
     var ignoredApps: [String] = []
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case look, showArtwork, waveform, scrubber, skipButtons, lyrics, outputPicker, hideAfterPausedMinutes, ignoredApps
+    }
 }
 
 struct HUDOptions: Codable, Equatable {
@@ -353,18 +374,30 @@ struct HUDOptions: Codable, Equatable {
     /// Number of steps from silent to full.
     var steps: Double = 16
     var brightnessOnExternal = true
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case replaceSystemHUD, steps, brightnessOnExternal
+    }
 }
 
 struct BatteryOptions: Codable, Equatable {
     var chargingAnimation = true
     var showWattsAndTime = true
     var lowThreshold: Double = 15
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case chargingAnimation, showWattsAndTime, lowThreshold
+    }
 }
 
 struct BluetoothOptions: Codable, Equatable {
     /// Empty = every device.
     var allowedDevices: [String] = []
     var showEachBud = true
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case allowedDevices, showEachBud
+    }
 }
 
 struct TimerOptions: Codable, Equatable {
@@ -372,18 +405,32 @@ struct TimerOptions: Codable, Equatable {
     var pomodoroWork: Double = 25
     var pomodoroBreak: Double = 5
     var endSound = true
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case presets, pomodoroWork, pomodoroBreak, endSound
+    }
 }
 
 struct NotificationOptions: Codable, Equatable {
     /// App names to mirror; empty = all.
     var allowedApps: [String] = []
     var showText = true
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case allowedApps, showText
+    }
 }
 
 struct CalendarOptions: Codable, Equatable {
     var leadMinutes: Double = 5
     var onlyWithLinks = false
     var excludedCalendars: [String] = []
+    /// How many days after today the calendar panel lists.
+    var daysAhead: Double = 3
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case leadMinutes, onlyWithLinks, excludedCalendars, daysAhead
+    }
 }
 
 struct ShelfOptions: Codable, Equatable {
@@ -391,20 +438,38 @@ struct ShelfOptions: Codable, Equatable {
     var keepHours: Double = 0
     var maxItems: Double = 12
     var airDrop = true
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case keepHours, maxItems, airDrop
+    }
 }
 
 struct DownloadOptions: Codable, Equatable {
     var folders: [String] = ["~/Downloads"]
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case folders
+    }
 }
 
 struct RunawayOptions: Codable, Equatable {
     var cpuPercent: Double = 90
     var minutes: Double = 5
     var ignoredApps: [String] = []
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case cpuPercent, minutes, ignoredApps
+    }
 }
 
 struct InboxOptions: Codable, Equatable {
     var autoExpand = false
+    /// Answer Claude Code's questions and permission requests in the island. Off until asked for.
+    var askInIsland: Bool = false
+
+    fileprivate enum CodingKeys: String, CodingKey {
+        case autoExpand, askInIsland
+    }
 }
 
 // MARK: - The whole configuration
@@ -422,7 +487,7 @@ struct IslandConfig: Codable, Equatable {
     /// Kept only so older saved settings still decode; `openWidth` is what's used.
     var expandedWidth: ExpandedWidth = .medium
     /// Width of the open island, in points.
-    var openWidth: Double = 500
+    var openWidth: Double = 460
     /// Minimum height of the open island; 0 = fit the content.
     var openMinHeight: Double = 0
     /// Size of the floating pill and its bubbles (1 = default).
@@ -448,6 +513,10 @@ struct IslandConfig: Codable, Equatable {
     var motion: MotionStyle = .smooth
     var shadow = true
     var rest: RestAccessory = .none
+    /// Stay inside the free part of the menu bar, so app menus and icons are never covered.
+    var avoidMenuBarIcons: Bool = true
+    /// Green and orange dots on every island while a camera or microphone is in use.
+    var privacyDots: Bool = true
 
     // Behaviour
     var openTrigger: OpenTrigger = .hover
@@ -466,6 +535,9 @@ struct IslandConfig: Codable, Equatable {
     var hiddenPanels: [ExpandedPanel] = [.notes, .mirror]
     /// nil = open on the panel that matches what's live.
     var defaultPanel: ExpandedPanel?
+    /// Open on the tab that was used last.
+    var rememberTab: Bool = true
+    var lastPanel: ExpandedPanel?
 
     // Features
     var nowPlaying = NowPlayingOptions()
@@ -479,6 +551,8 @@ struct IslandConfig: Codable, Equatable {
     var downloads = DownloadOptions()
     var runaway = RunawayOptions()
     var inbox = InboxOptions()
+    /// Announce plain text, files and links as well when they're copied.
+    var announceEveryCopy: Bool = false
 
     init() {}
 
@@ -530,6 +604,7 @@ struct IslandConfig: Codable, Equatable {
         case swipeToSwitch, hapticOnOpen, displays, fullScreen, hideFromCapture, panelOrder, hiddenPanels
         case defaultPanel, nowPlaying, hud, battery, bluetooth, timer, notifications, calendar, shelf
         case downloads, runaway, inbox, magnetic, outlineProgress, musicReactiveBars, companion
+        case rememberTab, lastPanel, avoidMenuBarIcons, privacyDots, announceEveryCopy
     }
 
     init(from decoder: Decoder) throws {
@@ -541,7 +616,8 @@ struct IslandConfig: Codable, Equatable {
         read(.enabled, &enabled); read(.kinds, &kinds); read(.priority, &priority)
         read(.builtInStyle, &builtInStyle); read(.externalStyle, &externalStyle)
         read(.expandedWidth, &expandedWidth); read(.textScale, &textScale); read(.glow, &glow)
-        openWidth = Double(expandedWidth.points) // older settings: carry the old preset over
+        // Older settings: carry the old preset over.
+        if c.contains(.expandedWidth) { openWidth = Double(expandedWidth.points) }
         read(.openWidth, &openWidth); read(.openMinHeight, &openMinHeight)
         read(.pillSize, &pillSize); read(.pillExtraWidth, &pillExtraWidth); read(.pillAtRest, &pillAtRest)
         read(.smallNotchWidth, &smallNotchWidth); read(.smallNotchHeight, &smallNotchHeight)
@@ -558,5 +634,165 @@ struct IslandConfig: Codable, Equatable {
         read(.runaway, &runaway); read(.inbox, &inbox)
         read(.magnetic, &magnetic); read(.outlineProgress, &outlineProgress)
         read(.musicReactiveBars, &musicReactiveBars); read(.companion, &companion)
+        read(.rememberTab, &rememberTab); read(.avoidMenuBarIcons, &avoidMenuBarIcons)
+        read(.privacyDots, &privacyDots); read(.announceEveryCopy, &announceEveryCopy)
+        if let panel = try? c.decodeIfPresent(ExpandedPanel.self, forKey: .lastPanel) { lastPanel = panel }
+        limitNumbers()
+    }
+
+    /// Keeps every number in a range the island can work with, e.g. after importing an edited file.
+    private mutating func limitNumbers() {
+        func limit(_ value: inout Double, _ range: ClosedRange<Double>) {
+            value = value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : range.lowerBound
+        }
+        limit(&openWidth, 360...700); limit(&openMinHeight, 0...360)
+        limit(&pillSize, 0.7...1.8); limit(&pillExtraWidth, 0...200)
+        limit(&smallNotchWidth, 80...320); limit(&smallNotchHeight, 20...44)
+        limit(&textScale, 0.85...1.4); limit(&hoverDelay, 0...1); limit(&closeDelay, 0...2)
+        limit(&nowPlaying.hideAfterPausedMinutes, 0...30)
+        limit(&hud.steps, 1...100); limit(&battery.lowThreshold, 1...50)
+        limit(&timer.pomodoroWork, 1...180); limit(&timer.pomodoroBreak, 1...60)
+        timer.presets = timer.presets.filter { (1...600).contains($0) }
+        limit(&calendar.leadMinutes, 0...60); limit(&calendar.daysAhead, 1...7)
+        limit(&shelf.keepHours, 0...720); limit(&shelf.maxItems, 1...50)
+        limit(&runaway.cpuPercent, 10...1600); limit(&runaway.minutes, 1...60)
+        for key in Array(kinds.keys) {
+            guard var options = kinds[key] else { continue }
+            limit(&options.seconds, 0.5...60)
+            kinds[key] = options
+        }
+    }
+}
+
+// MARK: - Tolerant decoding of the parts
+
+private extension KeyedDecodingContainer {
+    /// Reads one field if it's there and readable; otherwise the default stays.
+    func read<T: Decodable>(_ key: Key, into value: inout T) {
+        if let decoded = try? decodeIfPresent(T.self, forKey: key) { value = decoded }
+    }
+}
+
+extension KindOptions {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(isOn: try c.decode(Bool.self, forKey: .isOn), display: .compact, seconds: 3, sound: false)
+        c.read(.display, into: &display)
+        c.read(.seconds, into: &seconds)
+        c.read(.sound, into: &sound)
+        c.read(.haptic, into: &haptic)
+    }
+}
+
+extension NowPlayingOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.look, into: &look)
+        c.read(.showArtwork, into: &showArtwork)
+        c.read(.waveform, into: &waveform)
+        c.read(.scrubber, into: &scrubber)
+        c.read(.skipButtons, into: &skipButtons)
+        c.read(.lyrics, into: &lyrics)
+        c.read(.outputPicker, into: &outputPicker)
+        c.read(.hideAfterPausedMinutes, into: &hideAfterPausedMinutes)
+        c.read(.ignoredApps, into: &ignoredApps)
+    }
+}
+
+extension HUDOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.replaceSystemHUD, into: &replaceSystemHUD)
+        c.read(.steps, into: &steps)
+        c.read(.brightnessOnExternal, into: &brightnessOnExternal)
+    }
+}
+
+extension BatteryOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.chargingAnimation, into: &chargingAnimation)
+        c.read(.showWattsAndTime, into: &showWattsAndTime)
+        c.read(.lowThreshold, into: &lowThreshold)
+    }
+}
+
+extension BluetoothOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.allowedDevices, into: &allowedDevices)
+        c.read(.showEachBud, into: &showEachBud)
+    }
+}
+
+extension TimerOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.presets, into: &presets)
+        c.read(.pomodoroWork, into: &pomodoroWork)
+        c.read(.pomodoroBreak, into: &pomodoroBreak)
+        c.read(.endSound, into: &endSound)
+    }
+}
+
+extension NotificationOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.allowedApps, into: &allowedApps)
+        c.read(.showText, into: &showText)
+    }
+}
+
+extension CalendarOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.leadMinutes, into: &leadMinutes)
+        c.read(.onlyWithLinks, into: &onlyWithLinks)
+        c.read(.excludedCalendars, into: &excludedCalendars)
+        c.read(.daysAhead, into: &daysAhead)
+    }
+}
+
+extension ShelfOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.keepHours, into: &keepHours)
+        c.read(.maxItems, into: &maxItems)
+        c.read(.airDrop, into: &airDrop)
+    }
+}
+
+extension DownloadOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.folders, into: &folders)
+    }
+}
+
+extension RunawayOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.cpuPercent, into: &cpuPercent)
+        c.read(.minutes, into: &minutes)
+        c.read(.ignoredApps, into: &ignoredApps)
+    }
+}
+
+extension InboxOptions {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        c.read(.autoExpand, into: &autoExpand)
+        c.read(.askInIsland, into: &askInIsland)
     }
 }

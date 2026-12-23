@@ -25,10 +25,16 @@ enum IslandAgent {
 
     static let marker = "@@do"
 
-    /// Removes the action lines from a reply and runs them. Returns what was done, for the chat.
-    static func runActions(in reply: inout String) -> [String] {
+    /// One action line, read but not run.
+    struct Command {
+        let action: String
+        let arguments: [String: Any]
+    }
+
+    /// Takes the action lines out of a reply. Whether they run is up to the caller.
+    static func takeCommands(from reply: inout String) -> [Command] {
         var kept: [String] = []
-        var done: [String] = []
+        var found: [Command] = []
         for line in reply.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix(marker) else { kept.append(line); continue }
@@ -36,9 +42,18 @@ enum IslandAgent {
             guard let data = json.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let action = object["action"] as? String else { continue }
-            if let result = run(action, object) { done.append(result) }
+            found.append(Command(action: action, arguments: object))
         }
         reply = kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return found
+    }
+
+    /// Runs commands one after another and returns what was done, for the chat.
+    static func run(_ commands: [Command]) async -> [String] {
+        var done: [String] = []
+        for command in commands {
+            if let result = await run(command.action, command.arguments) { done.append(result) }
+        }
         return done
     }
 
@@ -50,7 +65,7 @@ enum IslandAgent {
             .joined(separator: "\n")
     }
 
-    private static func run(_ action: String, _ args: [String: Any]) -> String? {
+    private static func run(_ action: String, _ args: [String: Any]) async -> String? {
         func string(_ key: String) -> String? { (args[key] as? String)?.trimmingCharacters(in: .whitespaces) }
         func number(_ key: String) -> Double? { (args[key] as? Double) ?? (args[key] as? Int).map(Double.init) }
         func bool(_ key: String) -> Bool { (args[key] as? Bool) ?? true }
@@ -68,7 +83,7 @@ enum IslandAgent {
             return "Stopwatch started"
         case "open_app":
             guard let name = string("name"), !name.isEmpty else { return nil }
-            return shell("/usr/bin/open", ["-a", name]) ? "Opened \(name)" : "Couldn't find \(name)"
+            return await shell("/usr/bin/open", ["-a", name]) ? "Opened \(name)" : "Couldn't find \(name)"
         case "quit_app":
             guard let name = string("name")?.lowercased(), !name.isEmpty else { return nil }
             let apps = NSWorkspace.shared.runningApplications.filter {
@@ -97,7 +112,7 @@ enum IslandAgent {
                 return "Paused"
             default:
                 if source.track?.isPlaying != true {
-                    if source.track == nil { _ = shell("/usr/bin/open", ["-a", "Music"]) }
+                    if source.track == nil { _ = await shell("/usr/bin/open", ["-a", "Music"]) }
                     source.playPause()
                 }
                 return "Playing"
@@ -115,7 +130,7 @@ enum IslandAgent {
             return ok ? (on ? "Dark mode on" : "Light mode on") : "Allow Pocketknife to control System Events"
         case "shortcut":
             guard let name = string("name"), !name.isEmpty else { return nil }
-            return shell("/usr/bin/shortcuts", ["run", name]) ? "Ran “\(name)”" : "No shortcut called “\(name)”"
+            return await shell("/usr/bin/shortcuts", ["run", name]) ? "Ran “\(name)”" : "No shortcut called “\(name)”"
         case "copy":
             guard let text = args["text"] as? String, !text.isEmpty else { return nil }
             ClipboardSource.shared.copy(text)
@@ -125,19 +140,21 @@ enum IslandAgent {
         }
     }
 
-    @discardableResult
-    private static func shell(_ path: String, _ arguments: [String]) -> Bool {
+    /// Runs a program without holding up the main thread; a slow Shortcut can take minutes.
+    private static func shell(_ path: String, _ arguments: [String]) async -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            return false
+        return await withCheckedContinuation { continuation in
+            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus == 0) }
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                continuation.resume(returning: false)
+            }
         }
     }
 

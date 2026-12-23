@@ -12,6 +12,8 @@ extension NSScreen {
 struct NotchGeometry: Equatable {
     var screenFrame: CGRect
     var hasNotch: Bool
+    /// The middle of the camera housing on screen, or of the screen without one.
+    var notchMidX: CGFloat
     /// Width of the camera housing; 0 without a notch.
     var notchWidth: CGFloat
     /// Height of the menu bar (= the notch's height on notched screens).
@@ -24,9 +26,11 @@ struct NotchGeometry: Equatable {
         if top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
             // The two areas beside the camera housing; what's left between them is the notch.
             let width = frame.width - left.width - right.width
-            return NotchGeometry(screenFrame: frame, hasNotch: true, notchWidth: width.rounded(), barHeight: top)
+            return NotchGeometry(screenFrame: frame, hasNotch: true,
+                                 notchMidX: frame.minX + left.width + width / 2,
+                                 notchWidth: width, barHeight: top)
         }
-        return NotchGeometry(screenFrame: frame, hasNotch: false, notchWidth: 0,
+        return NotchGeometry(screenFrame: frame, hasNotch: false, notchMidX: frame.midX, notchWidth: 0,
                              barHeight: menuBar > 0 ? menuBar : 24)
     }
 }
