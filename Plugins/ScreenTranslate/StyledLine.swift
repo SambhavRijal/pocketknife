@@ -583,6 +583,20 @@ struct LineAnalyser {
                 break
             }
         }
+        // A number in an ad is often larger and in a colour of its own, and still part of the sentence.
+        if hasCJK { for i in cells.indices where cells[i].isPicture && !cells[i].isBar && cells[i].background.distance(to: base) <= 20 && cells[i].colors.odd < 0.05 && cells[i].colors.solid < 0.03 {
+            let cell = cells[i], isBetween = i > 0 && i < cells.count - 1
+            if cell.character.isNumber, isBetween, likeness(cell) > 0.7 { cells[i].isPicture = false }
+            if ",.".contains(cell.character), isBetween, cells[i - 1].character.isNumber, cells[i + 1].character.isNumber { cells[i].isPicture = false }
+        } }
+        // Brush lettering looks like no font, but it has the colour of the letters it touches.
+        let sure = cells.filter { !$0.isPicture && $0.character.isLetter && ScreenReader.isCJK($0.character) }.count
+        if sure > 2 { for i in cells.indices where cells[i].isPicture && cells[i].character.isLetter && ScreenReader.isCJK(cells[i].character) && !icons.contains(cells[i].x0) {
+            let cell = cells[i]
+            guard cell.background.distance(to: base) <= 20, cell.colors.odd < 0.15, cell.colors.solid < 0.03, cell.x1 - cell.x0 > em * 0.8, let usual, cell.color.distance(to: usual) < 60, tint(cell, usual) < 25,
+                  [i - 1, i + 1].contains(where: { cells.indices.contains($0) && !cells[$0].isPicture && blank(between: cells[min(i, $0)], cells[max(i, $0)]) < em * 0.2 }) else { continue }
+            cells[i].isPicture = false
+        } }
         // Several letters where there clearly is something else: this line was misread as a whole.
         // In an ad or a photo half a translation is worse than none.
         if evenness < 90, cells.indices.dropFirst().contains(where: { cells[$0].isPicture && !cells[$0].isBar && cells[$0].character.isLetter && ScreenReader.isCJK(cells[$0].character) }) { return [] }
@@ -665,6 +679,15 @@ struct LineAnalyser {
         // Menu and close buttons look exactly like these.
         if runs.count == 1, runs[0].text.count == 1, runs[0].text.unicodeScalars.allSatisfy({ (0x3040...0x30FF).contains($0.value) }) { return false } // the initial of a profile
         if runs.count == 1, runs[0].text.count == 1, "三二一ニミ口ロエ工回田ノメ〆义米来円山へヘくハ八人入ムレし门凸凹".contains(runs[0].text) { return false }
+        let all = runs.map(\.text).joined(), marks = cells.filter { ScreenReader.isCJK($0.character) && $0.character.isLetter && !"ー一".contains($0.character) }
+        // English with one odd letter in it is English that was misread.
+        let latin = all.filter { $0.isLetter && !ScreenReader.isCJK($0) }.count
+        if latin >= 5, !marks.isEmpty, marks.count * 5 <= latin, !marks.contains(where: { likeness($0) > 0.6 }) { return false }
+        // Two texts read as one line: the letters are not where they were said to be.
+        let roman = cells.filter { $0.character.isLetter && !ScreenReader.isCJK($0.character) && !$0.isPicture }
+        if latin >= 5, !marks.isEmpty, all.first.map({ ScreenReader.isCJK($0) }) == true, roman.count >= 5, roman.map({ likeness($0) }).reduce(0, +) / Double(roman.count) < 0.4 { return false }
+        // Words found on every other button need less to be believed.
+        if runs.count == 1, marks.count > 1, CommonLabels.answer(all, from: "ja", to: "en") != nil, marks.map({ likeness($0) }).reduce(0, +) / Double(marks.count) > 0.35 { return true }
         var isKnown = false
         for run in runs {
             // A long vowel is only a line, which says nothing.
@@ -967,8 +990,11 @@ struct LineAnalyser {
             limits = limits.intersection(CGRect(x: x, y: 0, width: 1e6, height: 1e6))
         }
         if isTag, let word = own.first(where: { $0.style != nil }) {
-            let own = limits.intersection(highlight(word, base).rect)
-            if !own.isNull, own.height > 5 { limits = own }
+            // In a banner the words can differ in colour, and it goes on behind all of them.
+            let words = own.filter { $0.style != nil }, whole = words.count > 1 ? highlight(word, base).rect.union(highlight(words.last!, base).rect) : highlight(word, base).rect
+            let inside = limits.intersection(whole)
+            // Dense letters hide its colour; it is at least as large as they are.
+            if !inside.isNull, inside.height > 5 { limits = inside.union(CGRect(x: max(low, own.first!.x0), y: rect.minY, width: 2, height: rect.height)) }
         }
         let right = own.last!.style == nil ? own.last!.picture.maxX : own.last!.x1
         let best = own.max { $0.style == nil ? $1.style != nil : $1.style != nil && $0.text.count < $1.text.count }!

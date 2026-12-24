@@ -158,6 +158,8 @@ final class ScreenTranslator {
         }
         pages.failed = { [weak self] browser, failure in self?.explain(browser, failure) }
         self.pages = pages
+        // The page goes first, or the overlay would draw on it for a moment.
+        isPageBusy = BrowserLink.browser(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) != nil
         pages.start()
     }
 

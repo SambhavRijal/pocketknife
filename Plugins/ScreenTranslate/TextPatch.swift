@@ -59,7 +59,8 @@ final class TextPatch: @unchecked Sendable {
             guard case .words(_, let own, let spans) = piece.content else { return [] }
             return ([own] + spans.map(\.style)).compactMap(\.highlight?.rect)
         }
-        let r = highlights.reduce(block.rect.insetBy(dx: -4, dy: -3)) { $0.union($1.insetBy(dx: -2, dy: -2)) }.integral.intersection(screen)
+        let tall = block.lines.count == 1 && highlights.isEmpty ? Self.tall(block, frame) : []
+        let r = highlights.reduce(tall.reduce(block.rect) { $0.union($1) }.insetBy(dx: -4, dy: -3)) { $0.union($1.insetBy(dx: -2, dy: -2)) }.integral.intersection(screen)
         guard r.width > 8, r.height > 8, let style = block.pieces.lazy.compactMap({ piece -> TextStyle? in
             if case .words(_, let style, _) = piece.content { return style }
             return nil
@@ -112,6 +113,17 @@ final class TextPatch: @unchecked Sendable {
         // The text's own rows, without the margin: something close above or below isn't beside it.
         let core = block.rect.insetBy(dx: 0, dy: count == 1 ? block.lineHeight * 0.1 : 0).integral.intersection(screen)
         lt_free_space(frame.luma, fw, fh, Int32(x), Int32(core.minY), Int32(w), Int32(core.height), limit, &left, &right)
+        // Where a picture ends, so does the room for its text.
+        func room(_ from: Int, _ step: Int, _ most: Int32) -> Int32 {
+            let rows = [0.2, 0.5, 0.8].map { Int(core.minY + core.height * $0) }
+            for d in 0..<Int(most) {
+                let at = from + d * step
+                guard at >= 0, at < frame.width else { return Int32(d) }
+                if rows.allSatisfy({ y in let i = (min(frame.height - 1, y) * frame.width + at) * 4; return PixelColor((frame.bgra[i], frame.bgra[i + 1], frame.bgra[i + 2])).distance(to: block.background) > 60 }) { return Int32(d) }
+            }
+            return most
+        }
+        left = room(x - 1, -1, left); right = room(x + w, 1, right)
         left = max(0, min(left, Int32(x) - Int32(screen.minX))); right = max(0, min(right, Int32(screen.maxX) - Int32(x + w)))
         // A button or tag is only as wide as it is, so most of its inside may be used.
         var isInside = false
@@ -141,10 +153,21 @@ final class TextPatch: @unchecked Sendable {
         } else {
             anchor = .left
         }
+        // A tag can get wider, a picture with text on it can't.
+        let isCard = highlights.contains { h in
+            // Its colour goes on along the side, above or below.
+            let at = Int(h.minX) + 3, reach = Int(block.lineHeight)
+            func color(_ y: Int) -> PixelColor { let i = (y * frame.width + at) * 4; return PixelColor((frame.bgra[i], frame.bgra[i + 1], frame.bgra[i + 2])) }
+            guard at > 0, at < frame.width, Int(h.midY) > 0, Int(h.midY) < frame.height else { return false }
+            let own = color(Int(h.midY))
+            return [Int(h.maxY)..<Int(h.maxY) + reach, Int(h.minY) - reach..<Int(h.minY)].contains { rows in
+                rows.lowerBound >= 0 && rows.upperBound < frame.height && rows.allSatisfy { color($0).distance(to: own) <= 30 }
+            }
+        }
         let share: Int = isInside ? 74 : 45
         let growLeft = anchor == .left ? 0 : Int(left) * (anchor == .right && isBeside ? 80 : share) / 100
         let growRight = anchor == .right ? 0 : isOpen && anchor == .left ? max(0, Int(right) - lineH / 2) : Int(right) * (anchor == .left ? max(54, share) : share) / 100
-        x -= growLeft; w += growLeft + (highlights.isEmpty ? growRight : isOpen ? growRight : max(0, min(Int(right) - lineH * 6 / 10, Int(right) * 9 / 10))) // tags keep their distance
+        x -= growLeft; w += growLeft + (isCard ? 0 : highlights.isEmpty ? growRight : isOpen ? growRight : max(0, min(Int(right) - lineH * 6 / 10, Int(right) * 9 / 10))) // tags keep their distance
         indent = count > 1 && anchor == .left ? max(0, block.lines[0].minX - blockLeft) : 0
 
         self.block = block; self.text = block.text
@@ -188,6 +211,7 @@ final class TextPatch: @unchecked Sendable {
                 mark(CGRect(x: line.minX - reach, y: line.minY + CGFloat(rule.top) - 1, width: line.width + reach * 2, height: CGFloat(rule.thickness) + 2), block.background.bytes)
             } }
             for h in highlights { mark(h, nil) }
+            for t in tall { mark(t, matchColors ? block.background.bytes : nil) }
             lt_fill(p.baseAddress, stride, px, py, pw, ph, mask, block.background.bytes, &plain)
         }
         if !matchColors {
@@ -235,6 +259,49 @@ final class TextPatch: @unchecked Sendable {
                 rules.append(rule.map { RuleBox($0, below: CGFloat($0.top) - foot, matchColors ? CGColor(colorSpace: frame.colorSpace, components: [CGFloat($0.color.r) / 255, CGFloat($0.color.g) / 255, CGFloat($0.color.b) / 255, 1])! : CGColor(gray: 1, alpha: 1)) })
                 // Bold in the middle of regular text is meant; a shade heavier is a measuring error.
                 spanWeights.append(abs(own.rawValue - font.weight.rawValue) >= 0.3 ? own : font.weight)
+            }
+        }
+    }
+
+    /// Where letters stand out of their line: a number in an ad is often larger than the words beside it.
+    private static func tall(_ block: ScreenTextBlock, _ frame: CapturedFrame) -> [CGRect] {
+        let line = block.lines[0], step = max(4, (line.height * 0.25).rounded()), limit = line.height * 0.7
+        guard line.height > 24 else { return [] }
+        return frame.bgra.withUnsafeBufferPointer { p in
+            func isFree(_ y: CGFloat, _ x: CGFloat, _ end: CGFloat) -> Bool {
+                y < 0 || y >= CGFloat(frame.height) || lt_row_share(p.baseAddress, Int32(frame.width * 4), Int32(y), Int32(x), Int32(end), block.background.bytes, 24) == 100
+            }
+            // Pieces that touch belong together: all of them have to end, or it is a picture.
+            var tops: [(x: CGFloat, end: CGFloat, top: CGFloat, bottom: CGFloat)] = [], x = line.minX
+            while x < line.maxX - 2 {
+                let end = min(x + step, line.maxX)
+                var top = line.minY, bottom = line.maxY
+                while line.minY - top <= limit, !isFree(top - 1, x, end) { top -= 1 }
+                while bottom - line.maxY <= limit, !isFree(bottom, x, end) { bottom += 1 }
+                if line.minY - top > limit || bottom - line.maxY > limit { return [] }
+                tops.append((x, end, top, bottom))
+                x = end
+            }
+            // A few large digits, that is. When all of it goes on, the line was read a little too low
+            // or too high, and what stands under it is the next line.
+            if tops.filter({ $0.top < line.minY - 1 || $0.bottom > line.maxY + 1 }).count * 100 > tops.count * 45 {
+                func end(_ from: CGFloat, _ step: CGFloat) -> CGFloat? {
+                    var y = from
+                    while abs(y - from) <= line.height * 0.4 {
+                        guard y > 0, y < CGFloat(frame.height) - 1 else { return y }
+                        let own = lt_row_share(p.baseAddress, Int32(frame.width * 4), Int32(y), Int32(line.minX), Int32(line.maxX), block.background.bytes, 24)
+                        if own == 100 || own < 8 { return y } // empty, or the border around it
+                        y += step
+                    }
+                    return nil
+                }
+                guard let top = end(line.minY - 1, -1), let bottom = end(line.maxY, 1), top < line.minY - 2 || bottom > line.maxY + 1 else { return [] }
+                return [CGRect(x: line.minX - 2, y: top + 1, width: line.width + 4, height: bottom - top - 1)]
+            }
+            // The bow of a digit can hang over an empty place, so what is beside it counts too.
+            return tops.indices.compactMap { i in
+                let near = tops[max(0, i - 3)...min(tops.count - 1, i + 3)], top = near.map(\.top).min()!, bottom = near.map(\.bottom).max()!
+                return top < line.minY - 1 || bottom > line.maxY + 1 ? CGRect(x: tops[i].x, y: top, width: tops[i].end - tops[i].x, height: bottom - top) : nil
             }
         }
     }
