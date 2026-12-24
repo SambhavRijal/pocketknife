@@ -2,7 +2,7 @@
   "id": "screenTranslate",
   "name": "Screen Translate",
   "summary": "One click and everything on screen appears in English, right where the original was.",
-  "description": "Click the translate icon in the menu bar (or press your shortcut) and the text on your screen, in any app, website, image, PDF, game or video, is replaced by its translation: same place, same size, matching font and colours.\n\nLive mode keeps translations inside the page as you scroll and picks up new text as it appears. Snapshot mode translates once and puts the original back as soon as you click or scroll. Hold Option at any time to peek at the original.\n\nEverything runs on your Mac with Live Text and Apple's offline translation, so nothing is uploaded. Needs macOS 15 or later.",
+  "description": "Click the translate icon in the menu bar (or press your shortcut) and the text on your screen, in any app, website, image, PDF, game or video, is replaced by its translation: same place, same size, matching font and colours.\n\nLive mode keeps translations inside the page as you scroll and picks up new text as it appears. Snapshot mode translates once and puts the original back as soon as you click or scroll. Hold Option at any time to peek at the original.\n\nThe screen is read and translated on your Mac with Live Text and Apple's offline translation. Nothing is uploaded, unless you choose the browser's own Google Translate for web pages: that sends the text of those pages to Google. Needs macOS 15 or later.",
   "symbol": "translate",
   "color": "teal",
   "category": "Productivity",
@@ -12,14 +12,14 @@
   ],
   "features": [
     "Translates every app, image and video on every display",
-    "Can translate a web page's own text in Dia, Chrome, Brave and Safari, once you allow it",
+    "Can start the browser's own Google Translate for web pages, if you choose it",
     "Same place, size, font and colours as the original",
     "Scrolls with the page, or translates once in Snapshot mode",
     "Hold ⌥ to peek at the original",
     "Its own menu bar icon, or a shortcut",
     "20 languages, translated into any of them",
     "Skips text that's already in your language",
-    "Fully on-device and offline"
+    "On your Mac and offline, unless you choose Google Translate for web pages"
   ],
-  "whatsNew": "In browsers, the page's own text and the overlay now work together. With Settings ▸ Screen Translate ▸ Browsers switched on, the website's own text is changed directly, and text the page can't change, like banners and pictures, is translated over it.\n\n- Banners with large numbers or mixed colours are more often translated as a whole line\n- Translations stay inside coloured pictures and cards\n- Fewer English texts misread as Japanese and translated again\n- Numbers in short dates and prices are split into pieces less often\n\nThe browser switch is off until you turn it on. Each browser needs your OK once: allow Pocketknife to control it when macOS asks, and turn on \"Allow JavaScript from Apple Events\" in its Developer menu. That switch lets apps you allow run scripts in your pages, so leave it off if you'd rather not. What you type is never changed, but if a site copies its own text into an edit field, check the field before saving.\n\nStill being worked on: decorative lettering and small text in pictures, and long words in small badges."
+  "whatsNew": "Translations now sit closer to the original, and only the window you're reading is touched.\n\n- The menu bar, video calls and other windows are left alone, so they no longer flicker\n- Translations stay in place while you move a window or select text\n- Lists and tables keep one text size more often, and small text in PDFs is read more accurately\n- Text across two background colours keeps both\n- Text that's already in English is redrawn far less often when the language is detected automatically\n\nNew for web pages: Screen Translate can press your browser's own Translate for you. It asks once. If you say yes, macOS also asks you to allow Pocketknife under Accessibility, and the text of those pages goes to Google. If you say no, everything stays on your Mac. It isn't started on pages Pocketknife recognises as login, bank, mail or payment pages, but it can miss one. This part is new, so it may not work in every browser yet.\n\nStill being worked on: small badges and decorative lettering in pictures."
 }

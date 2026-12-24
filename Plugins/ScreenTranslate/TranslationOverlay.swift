@@ -20,8 +20,14 @@ final class TranslationOverlayWindow: NSPanel {
     }
 
     private let root = CALayer()
+    /// The picture of the page, only where a window with translations is to be seen.
+    private let pages = CALayer(), texts = CALayer()
     private var layers: [Int: CALayer] = [:]
     private var shown: CMSampleBuffer?
+    /// Front to back, in points from the top left of this display.
+    var windows: [WindowMap.Window] = []
+    /// Windows that had translations a moment ago, so nothing comes and goes with a single text.
+    private var recent: [CGWindowID: Date] = [:]
 
     init(screen: NSScreen) {
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -38,8 +44,11 @@ final class TranslationOverlayWindow: NSPanel {
         view.layer = root
         view.wantsLayer = true
         root.frame = view.bounds
-        root.contentsGravity = .resize
         root.masksToBounds = true
+        for layer in [pages, texts] {
+            layer.frame = root.bounds
+            root.addSublayer(layer)
+        }
         contentView = view
         setFrame(screen.frame, display: false)
     }
@@ -51,7 +60,22 @@ final class TranslationOverlayWindow: NSPanel {
         let sx = size.width / CGFloat(frame.width), sy = size.height / CGFloat(frame.height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        root.contents = placements.isEmpty ? nil : frame.surface
+        let parts = placements.isEmpty ? [] : parts(for: placements.map { p in
+            CGRect(x: p.rect.minX * sx, y: (p.rect.minY + CGFloat(p.rows.lowerBound)) * sy, width: p.rect.width * sx, height: CGFloat(p.rows.count) * sy)
+        })
+        while (pages.sublayers?.count ?? 0) < parts.count {
+            let layer = CALayer()
+            layer.contentsGravity = .resize
+            pages.addSublayer(layer)
+        }
+        for (i, layer) in (pages.sublayers ?? []).enumerated() {
+            guard i < parts.count else { layer.contents = nil; layer.isHidden = true; continue }
+            let r = parts[i]
+            layer.isHidden = false
+            layer.contents = frame.surface
+            layer.contentsRect = CGRect(x: r.minX / size.width, y: 1 - r.maxY / size.height, width: r.width / size.width, height: r.height / size.height)
+            layer.frame = CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height)
+        }
         shown = placements.isEmpty ? nil : frame.sample
         var unused = Set(layers.keys)
         for p in placements {
@@ -65,7 +89,7 @@ final class TranslationOverlayWindow: NSPanel {
                 layer = CALayer()
                 layer.contentsGravity = .resize
                 layer.contents = p.image
-                root.addSublayer(layer)
+                texts.addSublayer(layer)
                 layers[p.id] = layer
             }
             let top = CGFloat(p.rows.lowerBound), count = CGFloat(p.rows.count), height = CGFloat(p.height)
@@ -77,13 +101,34 @@ final class TranslationOverlayWindow: NSPanel {
         CATransaction.commit()
     }
 
+    /// Everything else on the screen, like the menu bar or a call in another window, stays as it
+    /// is: no copy of it can be a moment behind, or a shade off.
+    private func parts(for texts: [CGRect]) -> [CGRect] {
+        let now = Date()
+        recent = recent.filter { now.timeIntervalSince($0.value) < 2 }
+        var loose = texts
+        var result: [CGRect] = []
+        var above: [CGRect] = []
+        let screen = CGRect(origin: .zero, size: root.bounds.size)
+        for window in windows {
+            let own = window.rect.intersection(screen)
+            guard !own.isNull, own.width > 1, own.height > 1 else { continue }
+            let free = WindowMap.subtract(above, from: own)
+            let inside = loose.filter { text in free.contains { $0.contains(CGPoint(x: text.midX, y: text.midY)) } }
+            if !inside.isEmpty { recent[window.id] = now; loose.removeAll(where: inside.contains) }
+            if recent[window.id] != nil { result += free }
+            above.append(own)
+        }
+        return result + loose.map { $0.integral.intersection(screen) }.filter { !$0.isEmpty }
+    }
+
     func setPeeking(_ peeking: Bool) {
         alphaValue = peeking ? 0 : 1
     }
 
     func dismiss() {
         orderOut(nil)
-        root.contents = nil
+        pages.sublayers?.forEach { $0.contents = nil }
         shown = nil
     }
 }

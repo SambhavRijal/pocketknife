@@ -15,6 +15,10 @@ final class CapturedFrame {
     lazy var bgra: [UInt8] = copyPixels()
 
     let colorSpace: CGColorSpace
+    /// Set when this is a copy with one colour behind texts that really stand on several.
+    var grounds: [UnevenGround] = []
+    /// That copy, when some text needed one.
+    var evened: CapturedFrame?
 
     init?(_ sample: CMSampleBuffer, colorSpace: CGColorSpace) {
         guard let buffer = sample.imageBuffer,
@@ -119,7 +123,7 @@ final class CapturedFrame {
         return CapturedFrame(self, pixels, gray)
     }
 
-    private init(_ other: CapturedFrame, _ pixels: [UInt8], _ gray: [UInt8]) {
+    init(_ other: CapturedFrame, _ pixels: [UInt8], _ gray: [UInt8]) {
         sample = other.sample; surface = other.surface; width = other.width; height = other.height
         hashes = other.hashes; colorSpace = other.colorSpace
         luma = gray

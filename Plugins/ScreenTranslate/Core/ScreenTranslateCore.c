@@ -113,6 +113,70 @@ static int strokes_unchanged(const uint8_t *p, int pw, int ph, uint8_t bg, uint8
     return total > 20 && same * 100 >= total * 88 && filled * 100 <= around * 15;
 }
 
+int lt_selection(const uint8_t *p, int pw, int ph, uint8_t bg, uint8_t fg,
+                 const uint8_t *l, int w, int h, int x, int y, int32_t *from, int32_t *to, int32_t *bgAt, int32_t *fgAt) {
+    enum { CHANGED = 4, EDGE = 40 };
+    int stroke = abs((int)fg - bg) / 2, hist[256] = {0}, plain = 0;
+    if (x < 0 || y < 0 || x + pw > w || y + ph > h || stroke < 16) return 0;
+    /* What most of the changed background became. */
+    for (int r = 0; r < ph; r++) {
+        const uint8_t *a = p + (size_t)r * pw, *b = l + (size_t)(y + r) * w + x;
+        for (int c = 0; c < pw; c++) if (abs((int)a[c] - bg) <= 6 && abs((int)a[c] - b[c]) > CHANGED) { hist[b[c]]++; plain++; }
+    }
+    if (plain < 40) return 0;
+    int now = 0, most = 0;
+    for (int v = 1; v < 255; v++) { int n = hist[v - 1] + hist[v] + hist[v + 1]; if (n > most) { most = n; now = v; } }
+    if (most * 100 < plain * 85) return 0;
+
+    int rows = 0, odd = 0, ink = 0, kept = 0, best = 0;
+    *bgAt = *fgAt = -1;
+    for (int r = 0; r < ph; r++) {
+        const uint8_t *a = p + (size_t)r * pw, *b = l + (size_t)(y + r) * w + x;
+        int c0 = 0, c1 = pw, other = 0;
+        while (c0 < pw && !(abs((int)b[c0] - now) <= 3 && abs((int)a[c0] - b[c0]) > CHANGED)) c0++;
+        while (c1 > c0 && !(abs((int)b[c1 - 1] - now) <= 3 && abs((int)a[c1 - 1] - b[c1 - 1]) > CHANGED)) c1--;
+        /* A selection can end in the middle of a letter, whose own pixels then change as well. */
+        for (int c = 0; c < c0 - EDGE; c++) other += abs((int)a[c] - b[c]) > INK;
+        for (int c = c1 + EDGE; c < pw; c++) other += abs((int)a[c] - b[c]) > INK;
+        int wrong = 0, around = 0;
+        for (int c = c0; c < c1; c++) {
+            if (abs((int)a[c] - bg) <= 6) { around++; wrong += abs((int)b[c] - now) > 6; }
+            else if (abs((int)a[c] - fg) <= stroke / 2) {
+                int apart = abs((int)b[c] - now);
+                ink++; kept += apart > stroke / 2;
+                if (apart > best) { best = apart; *fgAt = r * pw + c; }
+            }
+            if (*bgAt < 0 && abs((int)b[c] - now) <= 1 && abs((int)a[c] - bg) <= 2) *bgAt = r * pw + c;
+        }
+        /* A cursor or a pixel at the rounded end of it is fine, another text is not. */
+        odd += other > 6 || wrong * 100 > around * 8 + 200;
+        from[r] = to[r] = 0;
+        if (c1 - c0 >= 3) { from[r] = c0; to[r] = c1; rows++; }
+    }
+    if (odd * 100 > ph * 6 || kept * 100 < ink * 90 || *bgAt < 0) return 0;
+    /* A row that begins or ends with a long stroke, like the bar of テ, shows no ground there. The
+       rows near it do: what most of them say counts, which also keeps two lines apart. */
+    for (int side = 0; side < 2; side++) {
+        int32_t *v = side ? to : from, last[8];
+        for (int r = 0; r < ph; r++) {
+            int32_t near[15], own = v[r];
+            int n = 0;
+            for (int q = r - 7; q <= r + 7; q++) {
+                if (q < 0 || q >= ph) continue;
+                int32_t e = q < r ? last[q & 7] : v[q];
+                if (!(side ? e : to[q])) continue;
+                int i = n++;
+                while (i > 0 && near[i - 1] > e) { near[i] = near[i - 1]; i--; }
+                near[i] = e;
+            }
+            last[r & 7] = own;
+            if (n && to[r] > 0) v[r] = near[n / 2];
+        }
+    }
+    for (int r = 0; r < ph; r++) if (to[r] <= from[r]) from[r] = to[r] = 0;
+    return rows;
+}
+
 LTFollow lt_follow(const LTShift *strips, const uint8_t *patch, int pw, int ph, uint8_t bg, uint8_t fg,
                    const uint8_t *luma, int w, int h, int x, int y) {
     LTShift c[4];

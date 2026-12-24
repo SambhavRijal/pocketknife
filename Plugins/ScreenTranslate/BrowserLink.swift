@@ -5,14 +5,18 @@ import AppKit
 enum BrowserLink {
     struct Browser: Sendable, Equatable {
         let id: String, name: String
-        /// Where its switch for scripts is.
-        let menu: String
+        /// Where its switch for scripts is. nil: people can't switch it on, so its pages are left to
+        /// its own translation and the overlay.
+        let menu: String?
+        var takesScripts: Bool { menu != nil }
         var isSafari: Bool { id.hasPrefix("com.apple.Safari") }
     }
 
     enum Failure: Error, Equatable {
         /// macOS: Pocketknife may not control this browser.
         case notAllowed
+        /// macOS hasn't asked yet, and only does once someone chose to set it up.
+        case notAsked
         /// The browser: scripts from other apps are switched off.
         case scriptsOff
         /// No window, or a page that can't be scripted, like the browser's own settings.
@@ -21,7 +25,8 @@ enum BrowserLink {
 
     private static let viewMenu = "View ▸ Developer ▸ Allow JavaScript from Apple Events"
     static let browsers: [Browser] = [
-        .init(id: "company.thebrowser.dia", name: "Dia", menu: viewMenu),
+        // Dia 1.63 only takes scripts when it is started with a hidden switch.
+        .init(id: "company.thebrowser.dia", name: "Dia", menu: nil),
         .init(id: "com.google.Chrome", name: "Chrome", menu: viewMenu),
         .init(id: "com.brave.Browser", name: "Brave", menu: viewMenu),
         .init(id: "com.microsoft.edgemac", name: "Edge", menu: viewMenu),
@@ -35,12 +40,24 @@ enum BrowserLink {
     private static let queue = DispatchQueue(label: "pocketknife.screenTranslate.browser", qos: .userInteractive)
 
     /// Lets macOS ask, if it hasn't yet. Waits for the answer.
-    static func ask(_ browser: Browser) async -> Bool {
+    static func ask(_ browser: Browser) async -> Bool { await permission(for: browser, mayAsk: true) == noErr }
+
+    /// Whether scripts would work now. Never makes macOS ask.
+    static func check(_ browser: Browser) async throws {
+        switch await permission(for: browser, mayAsk: false) {
+        case noErr: _ = try await run("1", in: browser)
+        case OSStatus(errAEEventWouldRequireUserConsent): throw Failure.notAsked
+        case OSStatus(errAEEventNotPermitted): throw Failure.notAllowed
+        default: throw Failure.noPage // it isn't open
+        }
+    }
+
+    private static func permission(for browser: Browser, mayAsk: Bool) async -> OSStatus {
         await withCheckedContinuation { done in
             // Not on the queue of the scripts: this can wait for as long as the question is open.
             DispatchQueue.global(qos: .userInitiated).async {
                 let target = NSAppleEventDescriptor(bundleIdentifier: browser.id)
-                done.resume(returning: AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true) == noErr)
+                done.resume(returning: AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, mayAsk))
             }
         }
     }

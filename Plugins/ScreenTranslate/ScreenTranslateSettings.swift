@@ -32,8 +32,20 @@ final class ScreenTranslateSettings {
     var liveInterval: Double { didSet { save(liveInterval, "lookInterval") } }
     /// Draw the translation in the colours of the text it covers, instead of a dark label.
     var matchColors: Bool { didSet { save(matchColors, "matchColors"); ScreenTranslator.shared.restart() } }
-    /// Replace the text of a web page itself, instead of drawing over it.
-    var translatesPages: Bool { didSet { save(translatesPages, "translatesPages"); ScreenTranslator.shared.restart() } }
+    enum BrowserPages: String, CaseIterable, Identifiable {
+        /// Not chosen yet. It is asked once, with a page in front.
+        case undecided
+        /// The browser translates its pages, which sends their text to Google.
+        case google
+        /// Everything is translated here.
+        case onMac
+
+        var id: String { rawValue }
+    }
+    /// Who translates the pages of Chrome, Dia and the like.
+    var browserPages: BrowserPages { didSet { save(browserPages.rawValue, "browserPages"); ScreenTranslator.shared.pagesChanged() } }
+    /// Replace the text of a web page itself through scripts, instead of drawing over it.
+    var translatesPages: Bool { didSet { save(translatesPages, "translatesPages"); ScreenTranslator.shared.pagesChanged() } }
     var showInMenuBar: Bool {
         didSet {
             save(showInMenuBar, "showInMenuBar")
@@ -49,7 +61,8 @@ final class ScreenTranslateSettings {
         let interval = d.double(forKey: "screenTranslate.lookInterval")
         liveInterval = interval > 0 ? interval : 0.3
         matchColors = d.object(forKey: "screenTranslate.matchColors") as? Bool ?? true
-        // New, and it needs two permissions, so it waits to be asked for.
+        browserPages = d.string(forKey: "screenTranslate.browserPages").flatMap(BrowserPages.init(rawValue:)) ?? .undecided
+        // It needs a developer setting in the browser, so it is only for those who look for it.
         translatesPages = d.object(forKey: "screenTranslate.translatesPages") as? Bool ?? false
         showInMenuBar = d.object(forKey: "screenTranslate.showInMenuBar") as? Bool ?? true
     }

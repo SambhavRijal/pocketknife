@@ -103,6 +103,8 @@ enum ScreenReader {
         var unreadFrom: Int?
         /// Rows above this still have to be read: a line was cut off by the top of the area.
         var readFrom: Int?
+        /// What the page is in, once that is certain. It is given back with the next area.
+        var main: String?
     }
 
     /// Loads the text recognition models. macOS prepares the one for each script the first time it
@@ -121,16 +123,6 @@ enum ScreenReader {
             let font = CTFontCreateUIFontForLanguage(.system, 28, nil)!
             CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])), c)
             guard let image = c.makeImage() else { continue }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            if isAutomatic {
-                request.automaticallyDetectsLanguage = true
-                request.usesLanguageCorrection = true
-            } else {
-                request.recognitionLanguages = [sourceLanguage, "en-US"]
-                request.usesLanguageCorrection = false
-            }
-            try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
             StripReader.warmUp(image, isAutomatic ? "auto" : sourceLanguage)
         }
     }
@@ -147,11 +139,12 @@ enum ScreenReader {
                 lt_row_share(p.baseAddress, Int32(frame.width * 4), Int32(row), Int32(x), Int32(min(CGFloat(frame.width), rect.maxX)), [p[at], p[at + 1], p[at + 2]], 60) < 100
             }
         }
-        var cut: CGFloat?, readFrom: Int?
+        var cut: CGFloat?, readFrom: Int?, half: [CGRect] = []
         var found: [ReadLine] = [], cutOff: [Range<Int>] = []
-        for line in try StripReader.read(frame, area: area, language: sourceLanguage) {
+        let (read, main) = try sourceLanguage == "auto" ? readAutomatically(frame, area, target: target, known: main) : (StripReader.read(frame, area: area, language: sourceLanguage), main)
+        for line in read {
             // Vision only answers 0.3, 0.5 or 1; a line with an emoji in it is always a 0.3.
-            guard line.confidence > 0.25 else { continue }
+            guard line.confidence > 0.25, !Self.isIcons(line) else { continue }
             let rect = line.rect
             guard rect.width > 6, rect.height > 6, line.text.contains(where: \.isLetter) else { continue }
             // Text cut off by the edge would be misread; it's read once it's whole.
@@ -163,10 +156,13 @@ enum ScreenReader {
             if rect.maxY >= area.maxY - edge || isCut(Int(area.maxY) - 1, rect, area.maxY - rect.maxY) {
                 if Int(area.maxY) >= frame.height { cutOff.append(frame.rows(Int(rect.minY), frame.height)) }
                 cut = min(cut ?? rect.minY, rect.minY)
+                half.append(rect)
                 continue
             }
-            found.append(line)
+            found.append(isCount(line) ? line.part(line.text.index(after: line.text.startIndex)..<line.text.endIndex) : line)
         }
+        found.removeAll { $0.isTwoRows(frame) }
+        found = found.flatMap { $0.alone(frame).divided(frame) }.filter { line in line.text.contains(where: \.isLetter) }
         // One line can be read a little into the next one of the same row, such as a badge after a name.
         for i in found.indices {
             let own = found[i].rect
@@ -182,20 +178,26 @@ enum ScreenReader {
         }
         // Looking at every letter takes longer than reading them, so all lines are done at once.
         var parts = [[StyledLine]](repeating: [], count: found.count)
-        nonisolated(unsafe) let plain = frame.withoutLines(around: found.map(\.rect))
+        let even = UnevenGround.evened(frame, found.map(\.rect))
+        frame.evened = even === frame ? nil : even
+        nonisolated(unsafe) let plain = even.withoutLines(around: found.map(\.rect))
+        plain.grounds = even.grounds
+        _ = plain.luma // made once, before many threads want it
         parts.withUnsafeMutableBufferPointer { parts in
             nonisolated(unsafe) let parts = parts
             let found = found
             DispatchQueue.concurrentPerform(iterations: found.count) { i in
-                parts[i] = LineAnalyser(frame: plain, line: found[i]).lines()
+                parts[i] = letters(of: found[i], plain).filter { !hasLostNumber($0, found[i]) }
             }
         }
         let lines = joinRows(parts.flatMap { $0 })
         var blocks = groupIntoBlocks(lines, frame)
-        // More of this paragraph may follow below: read it in one go next time.
+        // More of this paragraph may follow below: read it in one go next time. While scrolling only a
+        // low band is read, and a headline of three lines nearly fills it.
         if area.maxY < CGFloat(frame.height) {
             blocks.removeAll { block in
-                guard block.rect.maxY + block.lineHeight * 1.2 > area.maxY, block.rect.minY > area.minY + area.height * 0.4 else { return false }
+                let goesOn = half.contains { $0.minY - block.rect.maxY < block.lineHeight * 0.65 && abs($0.minX - block.rect.minX) < block.lineHeight }
+                guard goesOn || block.rect.maxY + block.lineHeight * 1.2 > area.maxY, block.rect.minY > area.minY + (area.height < CGFloat(frame.height) * 0.3 ? 8 : area.height * 0.4) else { return false }
                 cut = min(cut ?? block.rect.minY, block.rect.minY)
                 return true
             }
@@ -203,7 +205,65 @@ enum ScreenReader {
         blocks = assignLanguages(blocks, forced: sourceLanguage == "auto" ? nil : sourceLanguage, target: target, main: main)
         // "iPhone" on a Japanese page: nothing to translate, so not a pixel of it changes.
         blocks.removeAll { isCJKLanguage($0.language) && $0.texts.isEmpty }
-        return Reading(blocks: blocks, cutOff: cutOff, unreadFrom: cut.map { Int($0) - 6 }, readFrom: readFrom)
+        return Reading(blocks: blocks, cutOff: cutOff, unreadFrom: cut.map { Int($0) - 6 }, readFrom: readFrom, main: main)
+    }
+
+    /// What a line is made of. A button that says "購入する" must not end up as "する", so when a
+    /// letter is taken for an icon, the line is looked at once more in other boxes.
+    static func letters(of line: ReadLine, _ frame: CapturedFrame) -> [StyledLine] {
+        func count(_ lines: [StyledLine]) -> Int { lines.flatMap(\.pieces).compactMap(\.words).joined().filter(\.isLetter).count }
+        let plain = { LineAnalyser(frame: frame, line: line).lines() }
+        let wanted = line.text.filter(\.isLetter).count, isSure = line.confidence > 0.4
+        guard line.text.contains(where: isCJK) else { return plain() }
+        // One word, such as a tag: with a letter missing or in several parts it was seen wrong.
+        let isWord = wanted > 1 && wanted < 14 && !line.isShortened && line.text.allSatisfy { isCJK($0) && $0.isLetter }
+        func parts(_ lines: [StyledLine]) -> Int { lines.flatMap(\.pieces).compactMap(\.words).count }
+        func isWhole(_ lines: [StyledLine]) -> Bool { count(lines) == wanted && (!isWord || lines.count == 1 && parts(lines) == 1) }
+        // Where recognition was hardly sure, an icon is likely.
+        var best = isSure ? LineAnalyser(frame: frame, line: line.aligned(frame)).lines() : plain()
+        if isWhole(best), parts(best) == 1 { return best }
+        let other = isSure ? plain() : best
+        if count(other) > count(best) || isWhole(other) && (!isWhole(best) || best.count == other.count && parts(best) > parts(other)) { best = other }
+        // What follows was cut off well: the colours around a small tag only look as if more had to go.
+        if line.isShortened, wanted > 1, count(best) < wanted, line.text.allSatisfy({ isCJK($0) && $0.isLetter }) {
+            for inset in [0, 0.06, -0.06, 0.12, -0.12] {
+                var next = line
+                next.rect = line.rect.insetBy(dx: 0, dy: line.rect.height * inset)
+                next.isShortened = false
+                let lines = LineAnalyser(frame: frame, line: next.aligned(frame)).lines()
+                if count(lines) == wanted, lines.count == 1, parts(lines) == 1 { return lines }
+            }
+        }
+        guard isWord, !isWhole(best), best.count < 2 else { return best }
+        for isInFront in [true, false] {
+            guard let next = line.withoutPicture(frame, inFront: isInFront) else { continue }
+            let lines = LineAnalyser(frame: frame, line: next.aligned(frame)).lines()
+            if isWhole(lines) { return lines }
+        }
+        for inset in isSure ? [0.08, -0.08, 0.16, -0.16] : [] {
+            var next = line
+            next.rect = line.rect.insetBy(dx: 0, dy: line.rect.height * inset)
+            let lines = LineAnalyser(frame: frame, line: next.aligned(frame)).lines()
+            if isWhole(lines) { return lines }
+        }
+        if count(best) == wanted { return best }
+        // Where it is certainly one word, half of it is worse than none.
+        return line.confidence > 0.9 && wanted < 9 ? [] : best
+    }
+
+    /// "万件" of "6.9万件": without its number it says something else.
+    private static func hasLostNumber(_ line: StyledLine, _ read: ReadLine) -> Bool {
+        guard line.pieces.count == 1, let text = line.pieces[0].words, let first = text.first, "万千億件円".contains(first),
+              let at = read.text.range(of: text)?.lowerBound, at > read.text.startIndex else { return false }
+        return read.text[..<at].last { !$0.isWhitespace }?.isNumber == true
+    }
+
+    /// The page or speech bubble in front of a count is easily read as one more digit: "02.6万件".
+    static func isCount(_ line: ReadLine) -> Bool {
+        let text = line.text.filter { !$0.isWhitespace }
+        guard text.first.map({ "0•●・◎○".contains($0) }) == true, text.dropFirst().first?.isNumber == true else { return false }
+        let rest = text.dropFirst().drop { $0.isNumber || ".,".contains($0) }
+        return ["件", "万", "千", "億", "人", "回", "円", "いいね"].contains { rest.hasPrefix($0) }
     }
 
     // MARK: Paragraphs
@@ -226,11 +286,14 @@ enum ScreenReader {
                 let isAtEnd = width > height * 6 && gap < height * 0.5 && block.limits.maxX - last.maxX < height * 1.4
                 let wasFull = (width > height * 10 || isAtEnd || width > height * 8.5 && gap < height * 0.25 || width > height * 7 && r.width < width * 0.6 && gap < height * 0.4) && width > whole * 0.8 && width > r.width * 0.8
                 // Raised footnote marks make a line look taller.
-                let isSameSize = abs(r.height - height) < height * (width > height * 15 && r.width > height * 15 ? 0.5 : 0.3)
+                // So do brackets, though the letters between them are as wide as before.
+                let isSameLetter = line.em > 0 && block.em > 0 && abs(line.em - block.em) < block.em * 0.07 && gap < height * 0.5 && width > height * 8
+                let isSameSize = abs(r.height - height) < height * (isSameLetter || width > height * 15 && r.width > height * 15 ? 0.5 : 0.3)
                 if isTag { return false }
                 // A picture in front starts something new, such as the author under a title.
                 if line.limits.minX > line.start + height * 0.5 { return false }
                 // A title and the smaller line under it are two texts.
+                if line.em > 0, block.em > 0, max(line.em, block.em) > min(line.em, block.em) * 1.25 { return false }
                 if line.em > 0, block.em > 0, abs(line.em - block.em) > max(line.em, block.em) * 0.13, (line.em < block.em) == (r.height < height), abs(r.height - height) > height * 0.08 { return false }
                 return isSameSize && gap > -height * 0.4 && gap < height * 0.65
                     && (sameLeft || sameCentre) && wasFull
@@ -355,6 +418,11 @@ enum ScreenReader {
         guard case .words(_, let style, let spans)? = block.pieces.last(where: { $0.words != nil })?.content,
               case .words(let text, let next, let nextSpans)? = line.pieces.first(where: { $0.words != nil })?.content else { return true }
         if let first = text.first, "#＃・•●■◆▶※".contains(first) { return false }
+        // Rows of a list that end in a number of their own, like how many comments there are.
+        if block.pieces.count > 1, let end = block.pieces.last?.words?.trimmingCharacters(in: .whitespaces) {
+            let digits = end.drop { !$0.isNumber }
+            if digits.count > 1, end.count - digits.count < 2, digits.allSatisfy(\.isNumber) { return false }
+        }
         return ([style] + spans.map(\.style)).contains { a in ([next] + nextSpans.map(\.style)).contains { a.looksLike($0) } }
     }
 
@@ -393,47 +461,180 @@ enum ScreenReader {
 
     // MARK: Languages
 
-    /// Short labels ("設定", "Menu") can't be judged alone, so they take the language that most
-    /// of the surrounding foreign text is in. Otherwise buttons would be left behind.
-    static func assignLanguages(_ blocks: [ScreenTextBlock], forced: String?, target: String, main known: String?) -> [ScreenTextBlock] {
-        var blocks = blocks
-        if let forced {
-            for i in blocks.indices { blocks[i].language = forced }
-            return blocks
+    /// Without a language to look for, what the page is in is settled first and then kept, so
+    /// nothing is translated from one language now and from another a moment later.
+    private static func readAutomatically(_ frame: CapturedFrame, _ area: CGRect, target: String, known: String?) throws -> ([ReadLine], String?) {
+        // Most people translate the same language every day: begin with the one from last time.
+        let key = "screenTranslate.lastLanguage"
+        let first = known ?? UserDefaults.standard.string(forKey: key).flatMap { same($0, target) ? nil : $0 } ?? "auto"
+        var lines = try StripReader.read(frame, area: area, language: first), language = settle(lines, target, known)
+        if first != "auto", !suits(lines, first, language) {
+            lines = try StripReader.read(frame, area: area, language: "auto")
+            language = settle(lines, target, known)
         }
-        var weight: [String: Int] = [:]
-        var unsure: [Int] = []
-        for i in blocks.indices {
-            let (language, confident) = guess(blocks[i].text)
-            if let language, !isCJKLanguage(language), blocks[i].text.contains(where: { isCJK($0) && $0.isLetter }) {
-                // "yutotuy 4日前" isn't Turkish: a name in front of it says nothing.
-                unsure.append(i)
-            } else if confident, let language {
-                blocks[i].language = language
-                if !same(language, target) { weight[language, default: 0] += blocks[i].text.count }
-            } else {
-                blocks[i].language = language
-                unsure.append(i)
+        guard let language else { return (lines, nil) }
+        if language != known {
+            UserDefaults.standard.set(language, forKey: key)
+            // Finding out the language leaves out short labels, so this once it is read again.
+            if isCJKLanguage(language), first == "auto" || !isCJKLanguage(first) { lines = try StripReader.read(frame, area: area, language: language) }
+        }
+        return (lines, language)
+    }
+
+    /// The model for one script reads another as nonsense, and is hardly ever sure of it.
+    private static func suits(_ lines: [ReadLine], _ language: String, _ found: String?) -> Bool {
+        if let found, !same(found, language), !(isCJKLanguage(found) && isCJKLanguage(language)) { return false }
+        guard lines.count > 3 else { return true }
+        return lines.filter { $0.confidence < 0.4 }.count * 10 < lines.count * (isCJKLanguage(language) ? 6 : 4)
+    }
+
+    /// The language of a page: the one most of its text is in, other than the target. nil as long
+    /// as there is too little to be certain.
+    private static func settle(_ lines: [ReadLine], _ target: String, _ known: String?) -> String? {
+        var amount: [Script: Int] = [:], text: [Script: String] = [:], kana = 0
+        for line in lines where line.confidence > 0.25 && !isIcons(line) {
+            guard let script = Script(line.text) else { continue }
+            let letters = line.text.filter(\.isLetter)
+            // Names and buttons in Latin letters are on every page; only sentences tell.
+            guard script != .latin || line.text.split(separator: " ").count > 2 else { continue }
+            // A toolbar can be read as a few characters between symbols, but never for sure.
+            if script == .chinese || script == .japanese {
+                guard line.confidence > 0.4, letters.filter({ isCJK($0) }).count > 3, letters.count * 10 > line.text.filter({ !$0.isWhitespace }).count * 7 else { continue }
             }
+            amount[script, default: 0] += letters.count
+            text[script, default: ""] += line.text + "\n"
+            if script == .chinese || script == .japanese { kana += letters.filter(isKana).count }
         }
-        let main = weight.max { ($0.value, $0.key) < ($1.value, $1.key) }?.key ?? known
-        for i in unsure {
-            if let own = blocks[i].language, same(own, target) { continue }
-            blocks[i].language = main ?? (blocks[i].text.contains(where: { isCJK($0) }) ? blocks[i].language : nil)
+        let ideographs = (amount[.chinese] ?? 0) + (amount[.japanese] ?? 0)
+        var found: [(language: String, weight: Int)] = []
+        if ideographs > 7 {
+            let isJapanese = kana * 100 > ideographs * (known.map { same($0, "ja") } == true ? 4 : 10)
+            if isJapanese { found.append(("ja", ideographs)) } else if let own = guess((text[.chinese] ?? "") + (text[.japanese] ?? ""), ["zh-Hans", "zh-Hant"], 0.6) { found.append((own, ideographs)) }
         }
+        for (script, count) in amount where script != .chinese && script != .japanese && count > (script == .latin ? 60 : 12) {
+            if let own = script.only ?? guess(text[script]!, script.languages, 0.8) { found.append((own, script == .latin ? count / 3 : count)) }
+        }
+        found.removeAll { same($0.language, target) }
+        guard let best = found.max(by: { ($0.weight, $0.language) < ($1.weight, $1.language) }) else { return known }
+        // As long as a good part of the text is still in it, it stays.
+        if let known, let own = found.first(where: { same($0.language, known) }), own.weight * 3 > best.weight { return known }
+        return best.language
+    }
+
+    static func assignLanguages(_ blocks: [ScreenTextBlock], forced: String?, target: String, main: String?) -> [ScreenTextBlock] {
+        var blocks = blocks
+        for i in blocks.indices { blocks[i].language = language(of: blocks[i].text, forced: forced, target: target, main: main) }
         return blocks
     }
 
-    private static func guess(_ text: String) -> (String?, Bool) {
+    /// A short label ("設定", "Menu") can't be judged alone, so it is taken to be in the language of
+    /// the page, or left alone. Only its letters or a whole sentence say something else.
+    private static func language(of text: String, forced: String?, target: String, main: String?) -> String? {
+        guard let script = Script(text) else { return forced }
+        let count = text.filter(\.isLetter).count
+        // Already in the target language, however short, as long as that is certain.
+        let hasCJK = text.filter { isCJK($0) && $0.isLetter }.count * 9 > count
+        if script == .latin, !hasCJK, count > 11, text.contains(" "), guess(text, [], 0.85).map({ same($0, target) }) == true { return target }
+        if let forced { return forced }
+        // A short English line that was read badly can pass for Dutch.
+        let isSentence = count > 60 && text.split(separator: " ").count > 9
+        switch script {
+        case .japanese: return main.map { same($0, "zh") } == true && text.filter(isKana).count * 5 < count ? main : text.filter(isKana).count > 1 || main.map { same($0, "ja") } == true ? "ja" : nil
+        case .chinese: return isCJKLanguage(main) && main.map({ same($0, "ko") }) != true ? main : count > 11 ? guess(text, ["zh-Hans", "zh-Hant"], 0.6) : nil
+        case .latin:
+            if hasCJK, isCJKLanguage(main) { return main }
+            if isSentence, let own = guess(text, [], 0.95) { return own }
+            return Script.latin.holds(main) ? main : nil
+        default:
+            guard count > 2 || script.holds(main) || script.only.map({ own in main.map { same($0, own) } == true }) == true else { return nil }
+            return script.only ?? (script.holds(main) ? main : guess(text, script.languages, count > 20 ? 0.6 : 0.9))
+        }
+    }
+
+    private static func isKana(_ c: Character) -> Bool { c.unicodeScalars.first.map { (0x3041...0x30FA).contains($0.value) } ?? false }
+
+    private static func guess(_ text: String, _ among: [String], _ least: Double) -> String? {
         let recognizer = NLLanguageRecognizer()
+        if !among.isEmpty { recognizer.languageConstraints = among.map { NLLanguage($0) } }
         recognizer.processString(text)
-        guard let language = recognizer.dominantLanguage, language != .undetermined else { return (nil, false) }
-        let onlyIdeographs = !text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) || (0xAC00...0xD7AF).contains($0.value) }
-            && text.contains(where: { isCJK($0) })
-        // Characters shared by Japanese and Chinese say little in a short label.
-        if onlyIdeographs && text.count < 12 { return (language.rawValue, false) }
-        let sure = text.count >= 12 || (recognizer.languageHypotheses(withMaximum: 1)[language] ?? 0) >= 0.6
-        return (language.rawValue, sure)
+        guard let (language, share) = recognizer.languageHypotheses(withMaximum: 1).first, language != .undetermined, share >= least else { return nil }
+        return language.rawValue
+    }
+
+    /// What most letters of a text are.
+    private enum Script {
+        case latin, japanese, chinese, korean, cyrillic, arabic, thai, hindi, greek, hebrew
+
+        init?(_ text: String) {
+            var count: [Script: Int] = [:], hasKana = false
+            for c in text where c.isLetter {
+                guard let u = c.unicodeScalars.first?.value else { continue }
+                let script: Script? = switch u {
+                case 0x3041...0x30FF, 0xFF66...0xFF9F: .japanese
+                case 0x3400...0x9FFF, 0xF900...0xFAFF, 0x3005: .chinese
+                case 0xAC00...0xD7AF, 0x1100...0x11FF, 0x3130...0x318F: .korean
+                case 0x41...0x24F, 0x1E00...0x1EFF, 0xFF21...0xFF5A: .latin
+                case 0x400...0x52F: .cyrillic
+                case 0x600...0x6FF, 0x750...0x77F: .arabic
+                case 0xE00...0xE7F: .thai
+                case 0x900...0x97F: .hindi
+                case 0x370...0x3FF: .greek
+                case 0x590...0x5FF: .hebrew
+                default: nil
+                }
+                if script == .japanese { hasKana = true }
+                if let script { count[script == .japanese ? .chinese : script, default: 0] += 1 }
+            }
+            // One Japanese word holds as much as several Latin letters.
+            count[.chinese]? *= 3
+            count[.korean]? *= 2
+            guard let most = count.max(by: { $0.value < $1.value })?.key else { return nil }
+            self = most == .chinese && hasKana ? .japanese : most
+        }
+
+        /// Languages that share it, when it isn't only one's.
+        var languages: [String] { self == .cyrillic ? ["ru", "uk"] : [] }
+        var only: String? {
+            switch self {
+            case .korean: "ko"
+            case .thai: "th"
+            case .arabic: "ar"
+            case .hindi: "hi"
+            case .greek: "el"
+            case .hebrew: "he"
+            default: nil
+            }
+        }
+
+        func holds(_ language: String?) -> Bool {
+            guard let language else { return false }
+            let isCyrillic = ["ru", "uk"].contains { ScreenReader.same($0, language) }
+            if self == .cyrillic { return isCyrillic }
+            return !isCyrillic && !ScreenReader.isCJKLanguage(language) && !["th", "ar", "hi", "el", "he"].contains { ScreenReader.same($0, language) }
+        }
+    }
+
+    /// A row of icons can be read as a few letters made of boxes and strokes ("口 品 Day 面").
+    static func isIcons(_ line: ReadLine) -> Bool {
+        let boxes = Set("口ロ品日白目田曲団図画面区四血十一二三ニミ山川凹凸冊甲申由旦井回国困占古吉土士エ工㗊出おくー")
+        var letters: [Character] = [], odd = 0, latin = 0, isCounted = false, before: Character = " "
+        for c in line.text where !c.isWhitespace {
+            if isCJK(c), c.isLetter {
+                letters.append(c)
+                if before.isNumber, c >= "一" { isCounted = true } // "3日", "10回"
+            } else if c.isLetter { latin += 1 } else if !c.isNumber, !"・、。，．,.:：/()（）「」『』[]【】％%¥￥$-ー〜~+＋!?！？&'’…".contains(c) { odd += 1 }
+            before = c
+        }
+        guard !letters.isEmpty, letters.count < 9 else { return false }
+        // An arrow beside a number: "3 ↑", "4 →".
+        if letters.count == 1, "个一ケヶ↑→".contains(letters[0]), latin == 0, line.text.contains(where: \.isNumber) { return true }
+        if letters.allSatisfy(boxes.contains) {
+            if isCounted, latin + odd == 0 { return false }
+            return latin + odd > 0 || Set(letters).count == 1
+        }
+        // "人 Day◎": one lonely character, or more symbols than characters, and not certain at all.
+        if line.confidence < 0.6, !isCounted, letters.count == 1 && latin > 1 || odd > letters.count { return true }
+        return line.confidence < 0.4 && !isCounted && letters.count == 1 && letters[0] != "第" && line.text.contains(where: \.isNumber)
     }
 
     static func same(_ a: String, _ b: String) -> Bool {

@@ -51,16 +51,25 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
     private var seen: Set<UInt64> = []
     /// Rows of text that was only half on screen. Once the page moves they are looked at again.
     private var cutOff: Set<UInt64> = []
+    private var lastRead = (area: CGRect.null, look: 0)
     /// Rows of text that was translated. The same words often appear many times on a page, and one
     /// that isn't covered is new even though its rows were seen before.
     private var textRows: Set<UInt64> = []
     /// Where such a row was already looked at again.
     private var tried: Set<UInt64> = []
+    private var isWaitingForRest = false, isLookingTwice = false
     private var moved: (isUp: Bool, at: DispatchTime)?
     /// The language most of the text was in so far, for labels too short to tell.
     private var mainLanguage: String?
     /// The first part of a page full of new text was read: next comes all of the rest.
     private var hasBegun = false
+    /// Rows under the menu bar and other places that are never translated, in pixels.
+    private var quiet: [CGRect] = []
+    private var windows: [WindowMap.Window] = []
+    /// Where every window was lately, newest first, and when it last moved.
+    private var trail: [CGWindowID: [CGPoint]] = [:], movedAt: [CGWindowID: Date] = [:]
+    /// Rows without a translation that were already looked at twice.
+    private var lookedTwice: Set<UInt64> = []
     private var isPresenting = false, needsPresent = false, isCancelled = false
     /// A web page is translating itself: what is read now would be gone in a moment.
     private var waitsUntil: DispatchTime?
@@ -109,6 +118,62 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         }
     }
 
+    /// Where the windows are now, and what to leave alone. In pixels of this display.
+    func setWindows(_ windows: [WindowMap.Window], quiet: [CGRect]) {
+        queue.async {
+            self.note(windows)
+            if self.quiet != quiet {
+                self.quiet = quiet
+                self.patches.removeAll { p in quiet.contains { $0.intersects(p.textRect) } }
+                self.show()
+            }
+            guard let last = self.last else { return }
+            if self.track(in: last) { self.show() }
+        }
+    }
+
+    /// Everything about where the windows are, asked for only when translations got lost.
+    var findWindows: (() -> [WindowMap.Window])?
+
+    /// A window that is moved takes its translations along. The picture can be a little older than
+    /// what is known about the windows, so the places it was at just before count too.
+    private func track(in frame: CapturedFrame) -> Bool {
+        for window in windows {
+            var places = trail[window.id] ?? []
+            if places.first != window.rect.origin { places.insert(window.rect.origin, at: 0) }
+            trail[window.id] = Array(places.prefix(6))
+        }
+        if trail.count > 60 { let now = Set(windows.map(\.id)); trail = trail.filter { now.contains($0.key) } }
+        var isMoved = false
+        for (id, lost) in Dictionary(grouping: patches.filter { $0.visibleRows == nil && $0.image != nil && $0.home != nil }, by: { $0.home!.window }) {
+            guard let places = trail[id], places.count > 1 else { continue }
+            func offset(_ p: TextPatch, _ to: CGPoint) -> (Int, Int) { (Int((to.x + p.home!.x).rounded()) - p.x, Int((to.y + p.home!.y).rounded()) - p.y) }
+            // One that is found tells where all of them are.
+            guard let place = places.first(where: { place in
+                lost.prefix(4).contains { p in let (dx, dy) = offset(p, place); return (dx, dy) != (0, 0) && p.move(dx: dx, dy: dy, in: frame) }
+            }) else { continue }
+            for p in lost where p.visibleRows == nil { let (dx, dy) = offset(p, place); _ = p.move(dx: dx, dy: dy, in: frame) }
+            for p in lost where p.visibleRows != nil { seen.formUnion(frame.rowHashes(x: p.x, y: p.y, width: p.width, height: p.height)) }
+            isMoved = true
+        }
+        // Remember where in its window each one is.
+        for p in patches where p.visibleRows != nil {
+            let middle = CGPoint(x: p.textRect.midX, y: p.textRect.midY)
+            guard let window = windows.first(where: { $0.rect.contains(middle) }) else { continue }
+            // While it is moving the two don't fit together.
+            if p.home?.window == window.id, (trail[window.id]?.count ?? 0) > 1, !isStill(window.id) { continue }
+            p.home = (window.id, CGFloat(p.x) - window.rect.minX, CGFloat(p.y) - window.rect.minY)
+        }
+        return isMoved
+    }
+
+    private func note(_ now: [WindowMap.Window]) {
+        for window in now where windows.first(where: { $0.id == window.id }).map({ $0.rect.origin != window.rect.origin }) ?? false { movedAt[window.id] = Date() }
+        windows = now
+    }
+
+    private func isStill(_ id: CGWindowID) -> Bool { (movedAt[id] ?? .distantPast).timeIntervalSinceNow < -0.4 }
+
     /// Ask again for texts that were left alone (a language was just downloaded).
     func forgetSkipped() {
         queue.async {
@@ -139,6 +204,9 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             seen = []
         }
         last = frame
+        let lost = patches.reduce(0) { $0 + ($1.missedFrames > 0 && $1.missedFrames < 30 && $1.image != nil ? 1 : 0) }
+        if lost > 2, lost * 3 > patches.count, let findWindows { note(findWindows()) }
+        if !windows.isEmpty { _ = track(in: frame) }
         if patches.contains(where: { $0.needsColor && $0.image != nil && !$0.isDrawing }) { draw() } else { show() }
         read()
     }
@@ -149,6 +217,8 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         if let main = strips.filter({ $0.votes > 0 && $0.dy != 0 }).max(by: { $0.votes < $1.votes }) { moved = (main.dy < 0, .now()) }
         for patch in patches {
             patch.follow(b, strips)
+            // Selected, not new: there is nothing to read again.
+            if patch.selection != nil { seen.formUnion(b.rowHashes(x: patch.x, y: patch.y, width: patch.width, height: patch.height)) }
             // Lost, though it may still be there: have those rows read again.
             if patch.missedFrames == 2, patch.y >= 0, patch.y + patch.height <= b.height { seen.subtract(patch.rowHashes) }
         }
@@ -172,7 +242,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         if isPresenting { needsPresent = true; return }
         isPresenting = true
         present?(last, patches.compactMap { p in
-            guard let image = p.image, let rows = p.visibleRows else { return nil }
+            guard let image = p.shownImage, let rows = p.visibleRows else { return nil }
             return .init(id: p.id, image: image, rect: p.rect, rows: rows, height: p.height)
         })
     }
@@ -191,6 +261,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
     /// read from the top in bands, so its first translations are up while the rest is still read.
     private func nextArea(_ frame: CapturedFrame) -> (area: CGRect, rows: Range<Int>, hasMore: Bool, isNew: [Bool])? {
         let n = Int(LT_STRIPS), w = frame.width, h = frame.height, strip = w / n
+        let pad = h / 18
         var top = Int.max, bottom = -1, left = n, right = -1
         var covered = [Bool](repeating: false, count: n * h)
         for p in patches where p.visibleRows != nil || p.y < 0 || p.y + p.height > h {
@@ -198,12 +269,18 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             guard s0 <= s1 else { continue }
             for y in frame.rows(Int(r.minY) - 2, Int(r.maxY) + 2) { for s in s0...s1 { covered[y * n + s] = true } }
         }
-        var isNew = [Bool](repeating: false, count: n * h)
+        var isNew = [Bool](repeating: false, count: n * h), isQuiet = isNew
         if tried.count > 100_000 { tried = [] }
+        for q in quiet {
+            guard q.maxX > 0, q.minX < CGFloat(w) else { continue }
+            let s0 = max(0, Int(q.minX) / strip), s1 = min(n - 1, Int(q.maxX - 1) / strip)
+            guard s0 <= s1 else { continue }
+            for y in frame.rows(Int(q.minY), Int(q.maxY)) { for s in s0...s1 { isQuiet[y * n + s] = true } }
+        }
         for y in 0..<h {
             for s in 0..<n {
                 let hash = frame.hashes[y * n + s]
-                guard hash != 0 else { continue }
+                guard hash != 0, !isQuiet[y * n + s] else { continue }
                 // Known text without a translation, back on screen.
                 if !seen.contains(hash) || !covered[y * n + s] && textRows.contains(hash) && !tried.contains(Self.key(hash, y)) {
                     isNew[y * n + s] = true
@@ -212,9 +289,31 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                 }
             }
         }
+        // While the page moves only what comes in at its edge is read, which takes a third of the
+        // time. A few odd rows elsewhere can wait until it stands still.
+        if let moved, .now() < moved.at + .milliseconds(150), bottom >= top {
+            var part: (top: Int, bottom: Int, rows: Int)?, gap = 0
+            for i in 0..<h {
+                let y = moved.isUp ? h - 1 - i : i
+                if (0..<n).contains(where: { isNew[y * n + $0] && !seen.contains(frame.hashes[y * n + $0]) }) {
+                    part = part.map { (min($0.top, y), max($0.bottom, y), $0.rows + 1) } ?? (y, y, 1)
+                    gap = 0
+                } else if let found = part {
+                    gap += 1
+                    if gap > pad { if found.rows >= pad / 5 { break } else { part = nil } }
+                }
+            }
+            if !isWaitingForRest {
+                isWaitingForRest = true
+                rest()
+            }
+            guard let part, part.rows >= pad / 5 else { return nil }
+            (top, bottom) = (part.top, part.bottom)
+            for y in 0..<h where y < top || y > bottom { for s in 0..<n { isNew[y * n + s] = false } }
+        }
         guard bottom >= top else { hasBegun = false; return nil }
         // The first part comes quickly, and is translated while the rest is read in one go.
-        let pad = h / 18, band = !hasBegun && bottom - top > h * 6 / 10 ? h * 36 / 100 : h
+        let band = !hasBegun && bottom - top > h * 6 / 10 ? h * 36 / 100 : h
         var y0 = max(0, top - pad), y1 = min(h, bottom + 1 + pad)
         // While the page scrolls up, new text comes in at the bottom: read that first, or it would
         // have to wait for text that is about to leave.
@@ -226,6 +325,15 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         for p in patches where p.visibleRows != nil && p.y < y1 && p.y + p.height > y0 && Self.holds(isNew, p.textRect, frame) {
             y0 = max(0, min(y0, p.y - 6))
             if p.y + p.height > y1, y1 < h { y1 = min(h, p.y + p.height + 6) }
+        }
+        // So is one that ends just above what is new, or goes on just below it: the rest of it would
+        // become a text of its own, in another size.
+        for p in patches where p.visibleRows != nil {
+            let r = p.textRect, line = Int(p.block.lineHeight * 1.2), s0 = max(0, Int(r.minX) / strip), s1 = min(n - 1, Int(r.maxX) / strip)
+            guard s0 <= s1, p.block.lines.count > 1 || r.width > CGFloat(w) / 8 else { continue }
+            func isNext(_ rows: Range<Int>) -> Bool { rows.contains { y in (s0...s1).contains { isNew[y * n + $0] } } }
+            if Int(r.minY) < y0 + line, isNext(frame.rows(Int(r.maxY), Int(r.maxY) + line)) { y0 = max(0, min(y0, p.y - 6)) }
+            if Int(r.maxY) > y1 - line, isNext(frame.rows(Int(r.minY) - line, Int(r.minY))) { y1 = min(h, max(y1, p.y + p.height + 6)) }
         }
         let x0 = max(0, left * strip - pad), x1 = right == n - 1 ? w : min(w, (right + 1) * strip + pad)
         // Text cut off at the side would be misread, so only leave out empty columns.
@@ -256,7 +364,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         hasBegun = hasMore
         let known = patches.filter { $0.visibleRows != nil && !$0.isStale }.map { ($0.text, $0.rect) }
         let skipped = Set(results.filter { $0.value == nil }.keys)
-        let options = options, main = mainLanguage
+        let options = options, main = mainLanguage, quiet = quiet
         reader.async {
             // Fonts are matched here too, so scrolling never waits for it.
             let result = Result { () throws -> ([(TextPatch, ScreenTextBlock)], ScreenReader.Reading) in
@@ -267,7 +375,9 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                           !block.pieces.compactMap(\.words).allSatisfy(skipped.contains) else { return false }
                     // Read again only because something beside it changed, like a video or a clock:
                     // what is already there stays exactly as it is.
-                    guard Self.holds(newCells, block.rect, frame) else { return false }
+                    // Only a word that was read in part before is put right.
+                    let isFuller = known.contains { $0.1.intersects(block.rect) && Self.isPart($0.0, of: block.text) }
+                    guard isFuller || Self.holds(newCells, block.rect, frame), !quiet.contains(where: { $0.intersects(block.rect) }) else { return false }
                     let text = block.text
                     return !known.contains { $0.0 == text && $0.1.intersects(block.rect) }
                 }
@@ -291,10 +401,18 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                     let end = isLast ? frame.height : min(Int(area.maxY), max(reading.unreadFrom ?? .max, Int(area.minY) + Int(area.height) / 3))
                     let n = Int(LT_STRIPS)
                     if self.seen.count > 400_000 { self.seen = [] }
-                    let done = frame.rows(max(Int(area.minY), reading.readFrom ?? 0), end)
+                    // The same place, looking the same, gave nothing again: then there is nothing more to get.
+                    let whole = frame.rows(Int(area.minY), Int(area.maxY))
+                    var hasher = Hasher()
+                    for hash in frame.hashes[whole.lowerBound * n..<whole.upperBound * n] { hasher.combine(hash) }
+                    let look = hasher.finalize(), isAgain = found.isEmpty && self.lastRead.area == area && self.lastRead.look == look
+                    self.lastRead = (area, look)
+                    let done = isAgain ? whole : frame.rows(max(Int(area.minY), reading.readFrom ?? 0), end)
+                    // Now that the language is settled, labels that were left alone can be told.
+                    if let main = reading.main, main != self.mainLanguage { self.mainLanguage = main; self.seen = []; self.tried = [] }
                     self.seen.formUnion(frame.hashes[done.lowerBound * n..<done.upperBound * n])
                     for cut in reading.cutOff.map({ frame.rows($0.lowerBound, $0.upperBound) }) { self.cutOff.formUnion(frame.hashes[cut.lowerBound * n..<cut.upperBound * n]) }
-                    isNew = !found.isEmpty || hasMore || end < rows.upperBound
+                    isNew = !found.isEmpty || hasMore || !isAgain && end < rows.upperBound
                     if !isNew || !hasMore, !options.readsOnce { self.hasRead = true }
                     self.add(found, from: frame)
                     // What has no translation now won't get one by reading the same again.
@@ -309,8 +427,71 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                     self.isReading = false
                     self.read()
                 }
+                if isNew { self.lookTwice(at: frame) }
             }
         }
+    }
+
+    /// As soon as the page stands still, everything that was passed over on the way is read in one go.
+    private func rest() {
+        queue.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self, !self.isCancelled, let last = self.last else { return }
+            if let moved = self.moved, .now() < moved.at + .milliseconds(110) { self.rest(); return }
+            self.isWaitingForRest = false
+            self.readUncovered(last, since: last, isFirst: true)
+        }
+    }
+
+    /// Now and then a line is overlooked, above all in a document that is just opening, and on a
+    /// screen that stands still nothing would ever read it again. So what still has no translation
+    /// a moment later is read once more, in other strips than before.
+    private func lookTwice(at frame: CapturedFrame) {
+        guard !options.readsOnce, !isLookingTwice else { return }
+        isLookingTwice = true
+        queue.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, !self.isCancelled else { return }
+            self.isLookingTwice = false
+            guard let now = self.last else { return }
+            // Not while it still moves, is being read or waits for its translations.
+            if self.isReading || !self.waiting.isEmpty || self.moved.map({ .now() < $0.at + .milliseconds(400) }) ?? false || now.height != frame.height || now.width != frame.width {
+                self.lookTwice(at: now)
+                return
+            }
+            self.readUncovered(now, since: frame, isFirst: false)
+        }
+    }
+
+    /// Has everything read again that has no translation, once.
+    private func readUncovered(_ now: CapturedFrame, since then: CapturedFrame, isFirst: Bool) {
+        let n = Int(LT_STRIPS), strip = now.width / n
+        var covered = [Bool](repeating: false, count: n * now.height)
+        for p in patches where p.visibleRows != nil {
+            let r = p.textRect, s0 = max(0, Int(r.minX) / strip), s1 = min(n - 1, Int(r.maxX) / strip)
+            guard s0 <= s1 else { continue }
+            for y in now.rows(Int(r.minY) - 2, Int(r.maxY) + 2) { for s in s0...s1 { covered[y * n + s] = true } }
+        }
+        if lookedTwice.count > 200_000 { lookedTwice = [] }
+        var again: Set<UInt64> = []
+        for i in 0..<n * now.height where !covered[i] {
+            let hash = now.hashes[i]
+            // Only what stood still meanwhile: a video is new all the time anyway.
+            if hash != 0, hash == then.hashes[i], seen.contains(hash), isFirst || !lookedTwice.contains(hash) { again.insert(hash) }
+        }
+        guard isFirst || again.count > 8 else { return }
+        if !isFirst { lookedTwice.formUnion(again) }
+        seen.subtract(again)
+        tried = []
+        read()
+    }
+
+    private static func letters(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber } }
+
+    private static func isPart(_ a: String, of b: String) -> Bool {
+        let a = letters(a), b = letters(b)
+        guard !a.isEmpty, b.count > a.count, let at = b.range(of: a) else { return false }
+        // "1回" in front of a whole word was an icon. "12" in front of "万回" was not.
+        let front = b[..<at.lowerBound]
+        return !(front.count == 2 && front.first!.isNumber && !front.last!.isNumber && a.count > 3)
     }
 
     private func add(_ found: [(TextPatch, ScreenTextBlock)], from frame: CapturedFrame) {
@@ -343,7 +524,14 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                 if !was.isStale { loss += size(was.textRect) - shared }
             }
             let isOutdated = !old.isEmpty && old.allSatisfy(\.isStale)
-            if !old.isEmpty, !isOutdated, gain <= loss + max(size(area) * 0.12, block.lineHeight * block.lineHeight * 2) { continue }
+            // Part of a word was read first, "する" of "購入する": the whole word always takes its place.
+            let isFuller = !old.isEmpty && old.allSatisfy { Self.isPart($0.text, of: patch.text) }
+            // Two entries of a menu side by side, now read as one.
+            if old.count > 1, !isOutdated, old.allSatisfy({ abs($0.textRect.midY - area.midY) < block.lineHeight * 0.4 }),
+               Self.letters(old.sorted { $0.textRect.minX < $1.textRect.minX }.map(\.text).joined()) == Self.letters(patch.text) { continue }
+            // The same words again, only taken apart in another way.
+            if old.count == 1, !isOutdated, Self.letters(old[0].text) == Self.letters(patch.text), old[0].block.pieces.count <= block.pieces.count { continue }
+            if !old.isEmpty, !isOutdated, !isFuller, gain <= loss + max(size(area) * 0.12, block.lineHeight * block.lineHeight * 2) { continue }
             // Until the new one is drawn, keep showing the old translation of the same words.
             patches.removeAll { $0.visibleRows == nil && $0.text == patch.text }
             patch.replaces = old.map(\.id)
@@ -352,10 +540,11 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             patches.append(patch)
             for text in block.texts where results[text] == nil && waiting.insert(text).inserted { ask[language, default: []].append(text) }
             let r = block.rect
+            if textRows.count > 400_000 { textRows = [] }
             textRows.formUnion(frame.rowHashes(x: Int(r.minX), y: Int(r.minY), width: Int(r.width), height: Int(r.height)).lazy.filter { $0 != 0 })
             languages.insert(language)
-            mainLanguage = language
         }
+        dropPassed()
         TextPatch.harmonise(patches.filter { $0.id >= first }, with: patches.filter { $0.id < first })
         draw()
         for (language, texts) in ask {
@@ -367,9 +556,36 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         }
     }
 
+    /// Told which texts nobody waits for any more.
+    var forget: (@MainActor @Sendable ([String]) -> Void)?
+
+    /// Text that has scrolled away before its translation came would only hold up what is on screen now.
+    private func dropPassed() {
+        guard waiting.count > 12 else { return }
+        let replaced = Set(patches.flatMap(\.replaces))
+        var gone: Set<String> = []
+        patches.removeAll { p in
+            guard p.image == nil, !p.isDrawing, p.visibleRows == nil || replaced.contains(p.id) else { return false }
+            seen.subtract(p.rowHashes)
+            gone.formUnion(p.block.texts)
+            return true
+        }
+        gone.formIntersection(waiting)
+        for p in patches { gone.subtract(p.block.texts) }
+        guard !gone.isEmpty, let forget else { return }
+        waiting.subtract(gone)
+        let texts = Array(gone)
+        Task { @MainActor in forget(texts) }
+    }
+
     private func answered(_ answers: Answers) {
         waiting.subtract(answers.keys)
         guard !isCancelled else { return }
+        // A long day of reading: what isn't on the screen any more can be asked for again.
+        if results.count > 5000 {
+            let shown = Set(patches.flatMap(\.block.texts))
+            results = results.filter { shown.contains($0.key) }
+        }
         results.merge(answers) { $1 }
         // Nothing in it could be translated: leave the original alone.
         patches.removeAll { p in

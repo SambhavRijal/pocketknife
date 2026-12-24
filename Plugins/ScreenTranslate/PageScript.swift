@@ -116,8 +116,10 @@ enum PageScript {
         : seg.parent.isConnected && seg.run.every((r, i) => r.top.parentNode === seg.parent && r.node.data === (seg.isShown ? r.shown : seg.values[i]));
 
     function arrange(parent, list, end) {
+        // Comments in between are no reason to move anything.
+        const after = n => { let x = n.nextSibling; while (x && x !== end && x.nodeType === 8) x = x.nextSibling; return x; };
         let before = end;
-        for (const n of list.slice().reverse()) { if (n.nextSibling !== before || n.parentNode !== parent) parent.insertBefore(n, before); before = n; }
+        for (const n of list.slice().reverse()) { if (n.parentNode !== parent || n.nextSibling !== before && after(n) !== before) parent.insertBefore(n, before); before = n; }
     }
 
     const isBlock = e => !getComputedStyle(e).display.startsWith('inline');
@@ -192,6 +194,7 @@ enum PageScript {
 
     function hide(seg) {
         if (!seg.isShown) return;
+        mend(seg, true);
         seg.isShown = false;
         if (seg.isPlaceholder) { if (seg.parent.placeholder === seg.shown) seg.parent.placeholder = seg.values[0]; return; }
         const tops = seg.order.filter(n => n.parentNode === seg.parent);
@@ -262,24 +265,66 @@ enum PageScript {
 
     function drop(seg) {
         if (!segs.delete(seg.id)) return;
+        if (seg.isShown) isLost = true;
         hide(seg);
         for (const r of seg.run) owner.delete(r.node);
         if (seg.isPlaceholder) owner.delete(seg.parent);
     }
 
-    const observer = new MutationObserver(note);
+    // A page that writes a text again gets its translation back before the next picture is drawn.
+    let isLost = false, isComing = false;
+    const observer = new MutationObserver(records => {
+        note(records);
+        if (!isLost || isComing || stopped || peeking) return;
+        isComing = true;
+        requestAnimationFrame(() => { isComing = isLost = false; if (!stopped && !peeking) quietly(() => { clean(); fit(); }); });
+    });
     const options = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['placeholder', 'contenteditable'] };
+    // Pages put a marker into the text when it is clicked or copied and take it out again, which
+    // leaves our text in two halves. It is kept and put together again, or it would have to be
+    // translated once more. nil: something else happened to the text.
+    function halves(seg, r) {
+        const start = r.node.data;
+        if (!r.shown || !r.shown.startsWith(start) || r.node.parentNode === null) return null;
+        let all = start, rest = [], isApart = false;
+        for (let n = r.node.nextSibling; n && all.length < r.shown.length; n = n.nextSibling) {
+            if (n.nodeType === 1 && !n.textContent && !owner.has(n)) { isApart = true; continue; }
+            if (n.nodeType !== 3 || owner.has(n) && !(owner.get(n) === seg && !seg.added.includes(n) && !seg.run.some(x => x.node === n))) return null;
+            rest.push([n, all.length]); all += n.data;
+        }
+        return all === r.shown && rest.length ? { rest, isApart } : null;
+    }
+    function mend(seg, isForced) {
+        if (!seg.isShown || seg.isPlaceholder) return;
+        for (const r of seg.run) {
+            if (r.node.data === r.shown) continue;
+            const found = halves(seg, r);
+            if (!found) continue;
+            // Nobody else is to take the second half for a new text.
+            for (const [n] of found.rest) owner.set(n, seg);
+            if (found.isApart && !isForced) continue;
+            const s = r.node.ownerDocument.getSelection(), at = s && s.rangeCount ? [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset] : null;
+            const isIn = at && [0, 2].some(i => at[i] === r.node || found.rest.some(x => x[0] === at[i]));
+            r.node.data = r.shown;
+            for (const [n, from] of found.rest) { owner.delete(n); n.remove(); if (at) for (const i of [0, 2]) if (at[i] === n) { at[i] = r.node; at[i + 1] += from; } }
+            try { if (isIn && at[0].isConnected && at[2].isConnected) s.setBaseAndExtent(...at); } catch {}
+        }
+    }
+    const isKept = seg => isSame(seg) || seg.isShown && !seg.isPlaceholder && seg.parent.isConnected
+        && seg.run.every(r => r.top.parentNode === seg.parent && (r.node.data === r.shown || halves(seg, r)));
     function note(records) {
+        const halved = new Set();
+        for (const r of records) if (r.type === 'childList' && r.target.isConnected) for (const c of r.target.childNodes) { const seg = owner.get(c); if (seg && seg.isShown && !halved.has(seg) && !isSame(seg)) { halved.add(seg); mend(seg); } }
         for (const r of records) {
             const t = r.target;
             if (r.attributeName === 'contenteditable') { if (t.isContentEditable) release(t); else dirty.add(t); continue; }
             if (r.type === 'childList') {
-                for (const n of r.removedNodes) { const seg = owner.get(n); if (seg && n.parentNode !== seg.parent) { drop(seg); dirty.add(t); } }
-                if (r.addedNodes.length) { const seg = [...t.childNodes].map(c => owner.get(c)).find(Boolean); if (seg && seg.isShown && !isSame(seg)) drop(seg); dirty.add(t); }
+                for (const n of r.removedNodes) { const seg = owner.get(n); if (!seg || n.parentNode === seg.parent) continue; if (!(seg.added || []).includes(n) && isKept(seg)) { if (!seg.run.some(x => x.top === n)) owner.delete(n); } else { drop(seg); dirty.add(t); } }
+                if (r.addedNodes.length) { const seg = [...t.childNodes].map(c => owner.get(c)).find(Boolean); if (seg && seg.isShown && !isKept(seg)) drop(seg); dirty.add(t); }
                 continue;
             }
             const seg = owner.get(t);
-            if (seg) { if (isSame(seg)) continue; drop(seg); dirty.add(seg.parent); }
+            if (seg) { if (isKept(seg)) continue; drop(seg); dirty.add(seg.parent); }
             else dirty.add(t.nodeType === 3 ? t.parentNode : t);
         }
     }
@@ -299,6 +344,12 @@ enum PageScript {
         if (event.type === 'keydown' && (event.metaKey || event.ctrlKey || event.isComposing || !(event.key.length === 1 || event.key === 'Enter' || event.key === 'F2') || event.key === ' ' || e?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e?.tagName))) return;
         if (e?.nodeType === 3) e = e.parentElement;
         if (!e || e.nodeType !== 1) return;
+        const doc = e.ownerDocument, picked = doc.getSelection(), hasPicked = !!picked && picked.rangeCount > 0 && !picked.isCollapsed;
+        // Someone is only selecting words: nothing in the page reads them, and they must stay still.
+        if (['pointerdown', 'mousedown', 'mouseup', 'contextmenu'].includes(event.type) || event.type === 'click' && hasPicked) {
+            const cursor = (doc.defaultView || window).getComputedStyle(e).cursor;
+            if ((cursor === 'auto' || cursor === 'text') && !e.closest('a,button,label,summary,[onclick],[draggable=true],[role=button],[role=link],[role=option],[role=menuitem],[role=tab]')) return;
+        }
         const shown = [...segs.values()].filter(s => s.isShown);
         // A button can read a text far away from it, so all are given back where that is quick.
         if (shown.length <= (isClick ? 1500 : 500)) near = shown;
@@ -308,7 +359,7 @@ enum PageScript {
             if (inside.length > 200) break;
         }
         if (!near.length) return;
-        const selection = e.ownerDocument.getSelection(), at = selection && selection.rangeCount && !selection.isCollapsed ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] : null;
+        const selection = picked, at = hasPicked ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] : null;
         quietly(() => near.forEach(hide));
         let isBack = false;
         const back = () => {
@@ -348,7 +399,7 @@ enum PageScript {
             // An inline element belongs to the sentence around it.
             let e = n;
             while (e.nodeType === 1 && e.parentNode?.nodeType === 1 && getComputedStyle(e).display === 'inline') e = e.parentNode;
-            for (const c of e.childNodes) { const seg = owner.get(c); if (seg && !isSame(seg)) drop(seg); }
+            for (const c of e.childNodes) { const seg = owner.get(c); if (seg && !isKept(seg)) drop(seg); }
             scan(e);
         }
         if (segs.size > 4000) for (const seg of [...segs.values()]) if (!seg.parent.isConnected) drop(seg);

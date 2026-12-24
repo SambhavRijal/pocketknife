@@ -35,6 +35,13 @@ int lt_local_shifts(const LTShift *strips, int w, int x, int pw, LTShift *out, i
 LTFollow lt_follow(const LTShift *strips, const uint8_t *patch, int pw, int ph, uint8_t bg, uint8_t fg,
                    const uint8_t *luma, int w, int h, int x, int y);
 
+/* Selected text: the letters are the same, on another background, in one stretch of every row.
+   from, to: ph entries, the selected columns of each row (both 0 where nothing is selected).
+   bgAt, fgAt: a pixel of the patch each showing the new background and the new letters.
+   Returns how many rows are selected, or 0 if anything else happened to the text. */
+int lt_selection(const uint8_t *patch, int pw, int ph, uint8_t bg, uint8_t fg,
+                 const uint8_t *luma, int w, int h, int x, int y, int32_t *from, int32_t *to, int32_t *bgAt, int32_t *fgAt);
+
 /* Which rows of a remembered patch are really on screen at (x,y)? */
 LTMatch lt_match(const uint8_t *patch, int pw, int ph, uint8_t bg, uint8_t fg,
                  const uint8_t *luma, int w, int h, int x, int y);

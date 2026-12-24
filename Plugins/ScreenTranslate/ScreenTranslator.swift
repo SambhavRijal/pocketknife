@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Observation
 import PocketknifeKit
 import ScreenCaptureKit
@@ -37,7 +38,11 @@ final class ScreenTranslator {
     @ObservationIgnored private var warnedAbout: Set<String> = []
     @ObservationIgnored private var suggested: Set<String> = []
 
+    @ObservationIgnored private var windowMap: WindowMap?
+    @ObservationIgnored private var windowWatch: Task<Void, Never>?
+
     @ObservationIgnored private var pages: Any?
+    @ObservationIgnored private var browser: Any?
     @ObservationIgnored private var pageLanguages: Set<String> = []
     @ObservationIgnored private var isPageBusy = false
 
@@ -74,7 +79,10 @@ final class ScreenTranslator {
         installPeekMonitors()
         showPill()
 
-        if live, settings.translatesPages { startPages() }
+        if live {
+            startBrowser()
+            PageSetup.shared.start()
+        }
         starting = Task { [weak self] in
             await self?.startDisplays(live: live)
         }
@@ -100,6 +108,47 @@ final class ScreenTranslator {
         start(live: live)
     }
 
+    /// Who translates web pages was changed, or can work only now. The overlay goes on meanwhile.
+    func pagesChanged() {
+        guard #available(macOS 15.0, *), isActive, isLive else { return }
+        stopBrowser()
+        startBrowser()
+    }
+
+    @available(macOS 15.0, *)
+    private func startBrowser() {
+        if settings.browserPages == .google {
+            guard browser == nil, AXIsProcessTrusted() else { return }
+            let own = BrowserTranslation(target: settings.targetLanguage)
+            own.isBusyChanged = { [weak self] in self?.pageIsBusy($0) }
+            browser = own
+            // The browser goes first, or the overlay would draw on the page for a moment.
+            pageIsBusy(BrowserTranslation.canTranslate(NSWorkspace.shared.frontmostApplication))
+            own.start()
+        } else if settings.translatesPages, pages == nil { startPages() }
+    }
+
+    @available(macOS 15.0, *)
+    private func stopBrowser() {
+        (browser as? BrowserTranslation)?.stop()
+        (pages as? PageTranslator)?.stop()
+        browser = nil
+        pages = nil
+        pageLanguages = []
+        pageIsBusy(false)
+    }
+
+    private func pageIsBusy(_ busy: Bool) {
+        guard busy != isPageBusy else { return }
+        isPageBusy = busy
+        for display in displays.values { display.setWaiting(busy) }
+    }
+
+    func pagesReady(in browser: BrowserLink.Browser) {
+        guard #available(macOS 15.0, *) else { return }
+        (pages as? PageTranslator)?.retry(browser)
+    }
+
     func dismiss() {
         guard isActive else { return }
         isActive = false
@@ -111,12 +160,12 @@ final class ScreenTranslator {
         pillTimer = nil
         removeMonitors()
         if #available(macOS 15.0, *) {
-            (pages as? PageTranslator)?.stop()
+            stopBrowser()
             TranslationDesk.shared.cancelAll()
         }
-        pages = nil
-        pageLanguages = []
-        isPageBusy = false
+        windowWatch?.cancel()
+        windowWatch = nil
+        PageSetup.shared.stop()
         for display in displays.values { display.stop() }
         displays.removeAll()
         statuses.removeAll()
@@ -147,30 +196,18 @@ final class ScreenTranslator {
                 PageText.shared.translate(items, from: language, to: target, answer: answer)
             }
         }
-        pages.isBusyChanged = { [weak self] busy in
-            guard let self, busy != self.isPageBusy else { return }
-            self.isPageBusy = busy
-            for display in self.displays.values { display.setWaiting(busy) }
-        }
+        pages.isBusyChanged = { [weak self] in self?.pageIsBusy($0) }
         pages.found = { [weak self] language in
             guard let self, self.pageLanguages.insert(language).inserted else { return }
             self.sourceNames = self.pageLanguages.union(self.statuses.values.flatMap(\.languages)).map { ScreenTranslateSettings.name(of: $0) }.sorted()
         }
-        pages.failed = { [weak self] browser, failure in self?.explain(browser, failure) }
+        pages.failed = { browser, failure in PageSetup.shared.failed(browser, failure) }
+        pages.worked = { browser in PageSetup.shared.worked(browser) }
         self.pages = pages
-        // The page goes first, or the overlay would draw on it for a moment.
-        isPageBusy = BrowserLink.browser(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) != nil
+        // Where pages worked before they go first, or the overlay would draw on them for a moment.
+        // Everywhere else the overlay starts at once.
+        pageIsBusy(PageSetup.shared.isReady(NSWorkspace.shared.frontmostApplication?.bundleIdentifier))
         pages.start()
-    }
-
-    /// The overlay takes over, so this is said once for each browser and never again.
-    private func explain(_ browser: BrowserLink.Browser, _ failure: BrowserLink.Failure) {
-        let key = "screenTranslate.explained.\(browser.id).\(failure)"
-        guard isActive, !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-        Toast.shared.show("\(browser.name) can look even better",
-                          message: failure == .scriptsOff ? "Turn on \(browser.menu) in \(browser.name), and pages are translated in their own text." : "Allow Pocketknife to control \(browser.name) in System Settings ▸ Privacy & Security ▸ Automation, and pages are translated in their own text.",
-                          symbol: "safari", duration: 8)
     }
 
     // MARK: Displays
@@ -193,6 +230,7 @@ final class ScreenTranslator {
             overlays[Self.displayID(of: screen)] = overlay
             overlay.orderFrontRegardless()
         }
+        watchWindows()
         for window in NSApp.windows where window.isVisible && window.sharingType == .none {
             lifted.append((window, window.level))
             window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
@@ -219,14 +257,17 @@ final class ScreenTranslator {
                 // macOS converts them back exactly when the overlay is drawn.
                 let space = CGColorSpace(name: CGColorSpace.sRGB)!
                 let translator = DisplayTranslator(options: options, colorSpace: space) { texts, language, deliver in
-                    ScreenTranslator.shared.translate(texts, from: language, deliver: deliver)
+                    ScreenTranslator.shared.translate(texts, from: language, owner: Int(id), deliver: deliver)
                 }
+                translator.forget = { TranslationDesk.shared.forget($0, owner: Int(id)) }
                 translator.present = { [weak overlay, weak translator] frame, placements in
                     Task { @MainActor in
                         overlay?.show(frame, placements)
                         translator?.presented()
                     }
                 }
+                let place = CGDisplayBounds(id), scale = screen.backingScaleFactor
+                translator.findWindows = { WindowMap().on(place).windows.map { .init(id: $0.id, rect: WindowMap.scaled($0.rect, scale)) } }
                 translator.statusChanged = { status in
                     Task { @MainActor in ScreenTranslator.shared.update(status, for: id) }
                 }
@@ -238,6 +279,7 @@ final class ScreenTranslator {
                 }
                 displays[id] = translator
                 if isPageBusy { translator.setWaiting(true) }
+                if let map = windowMap { apply(map, to: screen) }
                 try await translator.start(display: display, size: screen.frame.size, scale: screen.backingScaleFactor, excluding: excluded)
                 guard isActive, !Task.isCancelled else { translator.stop(); return }
             }
@@ -247,6 +289,31 @@ final class ScreenTranslator {
             guard isActive, !Task.isCancelled else { return }
             fail(error)
         }
+    }
+
+    /// Only windows with translations in them are drawn over, and the menu bar never is. Asking
+    /// where they are takes a moment, so it's done beside everything else.
+    private func watchWindows() {
+        windowMap = nil
+        windowWatch = Task { [weak self] in
+            var movedAt = Date.distantPast
+            while !Task.isCancelled {
+                let map = await Task.detached(priority: .userInitiated) { WindowMap() }.value
+                guard let self, self.isActive, !Task.isCancelled else { return }
+                if map != self.windowMap {
+                    self.windowMap = map
+                    movedAt = Date()
+                    for screen in NSScreen.screens { self.apply(map, to: screen) }
+                }
+                try? await Task.sleep(for: .milliseconds(Date().timeIntervalSince(movedAt) < 0.5 ? 12 : 80))
+            }
+        }
+    }
+
+    private func apply(_ map: WindowMap, to screen: NSScreen) {
+        let id = Self.displayID(of: screen), here = map.on(CGDisplayBounds(id)), scale = screen.backingScaleFactor
+        overlays[id]?.windows = here.windows
+        displays[id]?.setWindows(here.windows.map { .init(id: $0.id, rect: WindowMap.scaled($0.rect, scale)) }, quiet: here.quiet.map { WindowMap.scaled($0, scale) })
     }
 
     private func fail(_ error: Error) {
@@ -283,7 +350,7 @@ final class ScreenTranslator {
     }
 
     /// Answers one display. Each text is delivered as soon as it's translated.
-    private func translate(_ texts: [String], from language: String, deliver: @escaping @Sendable ([String: String?]) -> Void) {
+    private func translate(_ texts: [String], from language: String, owner: Int, deliver: @escaping @Sendable ([String: String?]) -> Void) {
         guard #available(macOS 15.0, *) else { return }
         let target = settings.targetLanguage
         Task {
@@ -294,7 +361,7 @@ final class ScreenTranslator {
             }
             guard isActive else { return }
             if !TranslationEngine.shared.isFast(from: language, to: target) { await suggestFast(language, target) }
-            TranslationDesk.shared.translate(texts, from: language, to: target) { deliver($0) }
+            TranslationDesk.shared.translate(texts, from: language, to: target, owner: owner) { deliver($0) }
         }
     }
 

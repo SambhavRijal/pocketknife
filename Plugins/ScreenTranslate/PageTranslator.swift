@@ -9,6 +9,8 @@ final class PageTranslator {
     var isBusyChanged: ((Bool) -> Void)?
     var found: ((_ language: String) -> Void)?
     var failed: ((BrowserLink.Browser, BrowserLink.Failure) -> Void)?
+    /// The first page of a browser was read.
+    var worked: ((BrowserLink.Browser) -> Void)?
 
     private let source: String, target: String
     private let translate: (_ items: [PageBatch.Item], _ language: String, _ answer: @escaping PageText.Answer) -> Void
@@ -54,7 +56,16 @@ final class PageTranslator {
 
     /// The last browser used is followed, also while another app is in front of it.
     private func follow(_ id: String?) {
-        guard let new = BrowserLink.browser(id), !refused.contains(new.id), new != browser else { return }
+        guard let new = BrowserLink.browser(id), new.takesScripts, new != browser else { return }
+        guard refused.contains(new.id) else { browser = new; forgetPage(); return }
+        // It may have been switched on since.
+        Task { if (try? await BrowserLink.check(new)) != nil { retry(new) } }
+    }
+
+    /// It was just set up.
+    func retry(_ new: BrowserLink.Browser) {
+        refused.remove(new.id)
+        guard loop != nil, browser == nil || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == new.id else { return }
         browser = new
         forgetPage()
     }
@@ -69,8 +80,10 @@ final class PageTranslator {
         guard let browser else { return 300 }
         do {
             if !allowed.contains(browser.id) {
-                guard await BrowserLink.ask(browser) else { throw BrowserLink.Failure.notAllowed }
+                try await BrowserLink.check(browser)
+                guard !Task.isCancelled else { return 300 }
                 allowed.insert(browser.id)
+                worked?(browser)
             }
             if !answers.isEmpty {
                 let now = answers; answers = []
