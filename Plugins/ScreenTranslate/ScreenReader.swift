@@ -142,7 +142,7 @@ enum ScreenReader {
             guard distance < rect.height * 0.8 else { return false }
             // This close to the edge its lower half may be missing, on a tag even without a trace.
             if distance < rect.height * 0.2 { return true }
-            let x = Int(rect.minX), at = (row * frame.width + x) * 4
+            let x = min(max(0, Int(rect.minX)), frame.width - 1), at = (row * frame.width + x) * 4
             return frame.bgra.withUnsafeBufferPointer { p in
                 lt_row_share(p.baseAddress, Int32(frame.width * 4), Int32(row), Int32(x), Int32(min(CGFloat(frame.width), rect.maxX)), [p[at], p[at + 1], p[at + 2]], 60) < 100
             }

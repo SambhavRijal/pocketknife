@@ -140,7 +140,8 @@ struct LineAnalyser {
         let from = Int(cells[cells.count - 1].x0) - Int(rect.height * 0.5), to = min(frame.width - 1, Int(rect.maxX + rect.height * 0.5))
         let y0 = Int32(rect.minY + rect.height * 0.2), y1 = Int32(rect.maxY - rect.height * 0.2), wide = max(5, Int(rect.height * 0.18))
         var run = 0
-        for x in max(Int(cells[0].x1), from)..<max(from, to) {
+        let lower = max(0, Int(cells[0].x1), from)
+        for x in lower..<max(lower, to) {
             let i = (Int(rect.midY) * frame.width + x) * 4, c = [frame.bgra[i], frame.bgra[i + 1], frame.bgra[i + 2]]
             let isFilled = PixelColor((c[0], c[1], c[2])).distance(to: base) > 100 && frame.bgra.withUnsafeBufferPointer { lt_column_is($0.baseAddress, across, Int32(x), y0, y1, c, 24) != 0 }
             run = isFilled ? run + 1 : 0
