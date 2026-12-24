@@ -298,6 +298,12 @@ final class TextPatch: @unchecked Sendable {
                 tops.append((x, end, top, bottom))
                 x = end
             }
+            // A small label just above or below the end of the line is not part of it.
+            for ends in [Array(tops.indices.prefix(2)), Array(tops.indices.suffix(2))] where tops.count > 6 {
+                let next = ends.contains(0) ? tops[2] : tops[tops.count - 3]
+                let most = ends.map { max(line.minY - tops[$0].top, tops[$0].bottom - line.maxY) }.max()!
+                if next.top == line.minY, next.bottom == line.maxY, most < line.height * 0.3 { for i in ends { tops[i].top = line.minY; tops[i].bottom = line.maxY } }
+            }
             // A few large digits, that is. When all of it goes on, the line was read a little too low
             // or too high, and what stands under it is the next line.
             if tops.filter({ $0.top < line.minY - 1 || $0.bottom > line.maxY + 1 }).count * 100 > tops.count * 45 {
@@ -312,7 +318,10 @@ final class TextPatch: @unchecked Sendable {
                     return nil
                 }
                 guard let top = end(line.minY - 1, -1), let bottom = end(line.maxY, 1), top < line.minY - 2 || bottom > line.maxY + 1 else { return [] }
-                return [CGRect(x: line.minX - 2, y: top + 1, width: line.width + 4, height: bottom - top - 1)]
+                return tops.indices.compactMap { i in
+                    let near = tops[max(0, i - 1)...min(tops.count - 1, i + 1)], high = max(top + 1, near.map(\.top).min()!), low = min(bottom, near.map(\.bottom).max()!)
+                    return high < line.minY - 1 || low > line.maxY + 1 ? CGRect(x: tops[i].x, y: high, width: tops[i].end - tops[i].x, height: low - high) : nil
+                }
             }
             // The bow of a digit can hang over an empty place, so what is beside it counts too.
             return tops.indices.compactMap { i in
@@ -595,6 +604,10 @@ final class TextPatch: @unchecked Sendable {
             : [(1, 0, 1, false), (1, -0.015, 1, false), (0.96, -0.015, 1, false), (0.92, -0.02, 1, false), (0.88, -0.02, 1, false),
                (0.96, 0, 1, true), (0.92, 0, 1, true), (0.88, 0, 1, true), (0.84, 0, 1, true), (0.8, -0.01, 1, true), (0.75, -0.01, 1, true), (0.7, -0.02, 1, true)]
         if isBoxed || highlight != nil || count == 1 && text.count < 8 { steps.append((0.62, -0.02, 0.7, true)) }
+        // One word can't be cut and still be read.
+        if count == 1, block.lineHeight > 24, answers.values.compactMap({ $0 }).count > 0, !compose(answers, scale: 1, tracking: 0, padding: 1, isNarrow: false).string.trimmingCharacters(in: .whitespaces).contains(" ") {
+            steps.append((0.62, -0.02, 0.7, true)); steps.append((0.54, -0.02, 0.7, true))
+        } else if count == 1, highlight == nil, block.lineHeight > 24 { steps.append((0.64, -0.02, 1, true)) }
         func fitted() -> Layout {
         // A paragraph stays as wide as it was if it can, and only then uses the space beside it.
         if count > 1, anchor == .left {

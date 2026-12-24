@@ -97,6 +97,7 @@ final class PageTranslator {
             ask(batch)
             return batch.items.isEmpty ? (batch.visible > 0 ? 30 : 120) : 20
         } catch let failure as BrowserLink.Failure where failure != .noPage {
+            guard !Task.isCancelled else { return 300 } // a new one may have started
             refused.insert(browser.id)
             self.browser = nil
             allowed.remove(browser.id)
@@ -105,6 +106,7 @@ final class PageTranslator {
             failed?(browser, failure)
             return 300
         } catch {
+            guard !Task.isCancelled else { return 300 }
             isBusyChanged?(false)
             forgetPage()
             return 500

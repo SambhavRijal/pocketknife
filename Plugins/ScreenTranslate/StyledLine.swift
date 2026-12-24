@@ -467,6 +467,13 @@ struct LineAnalyser {
         if cells.count > 4, ScreenReader.isCJK(cells[0].character), !cells.dropFirst().contains(where: { ScreenReader.isCJK($0.character) }), likeness(cells[0]) < 0.75 { cells[0].isPicture = true }
         // Or it is much wider than the letters after it, as on a badge.
         if cells.count > 2, isCJK, !cells[0].isPicture, ScreenReader.isCJK(cells[0].character), inkWidth(cells[0]) > em * 1.3, likeness(cells[0]) < 0.6 { cells[0].isPicture = true }
+        // A round profile picture before a name: other colours in it, and no letter's shape, unlike the rest.
+        if cells.count > 3, rect.height < 40, isCJK, ScreenReader.isCJK(cells[0].character), cells[0].colors.odd > 0.08, blank(between: cells[0], cells[1]) < em * 0.2, likeness(cells[0]) < 0.55 {
+            let rest = cells.dropFirst().filter { $0.character.isLetter && ScreenReader.isCJK($0.character) }
+            if rest.count > 2, rest.map({ Double($0.colors.odd) }).sorted()[rest.count / 2] < 0.04, rest.map({ likeness($0) }).sorted()[rest.count / 2] > 0.6 {
+                return [] // Where the name begins can't be told, so it stays as it is.
+            }
+        }
         // The usual icon for languages.
         if cells.count > 3, ["文A", "文a", "A文", "あA", "Aあ", "図A", "図a", "XA", "玄A"].contains(String(cells[0...1].map(\.character))) {
             cells[0].isPicture = true; cells[1].isPicture = true
@@ -602,6 +609,18 @@ struct LineAnalyser {
         if evenness < 90, cells.indices.dropFirst().contains(where: { cells[$0].isPicture && !cells[$0].isBar && cells[$0].character.isLetter && ScreenReader.isCJK(cells[$0].character) }) { return [] }
         let wrong = cells.filter { $0.isPicture && $0.character.isLetter && $0.character != "ー" && ScreenReader.isCJK($0.character) && $0.colors.odd < 0.25 && $0.colors.solid < 0.03 }
         if wrong.count > 2, wrong.filter({ likeness($0) < 0.2 }).count > 2 { return [] }
+        // Half a price is worse than none: a label is translated with its whole number or stays as it is.
+        var digit = 0
+        while cells.count <= 12, digit < cells.count {
+            var end = digit
+            while end < cells.count, "0123456789".contains(cells[end].character) { end += 1 }
+            if end - digit > 1 {
+                let number = cells[digit..<end]
+                if number.contains(where: \.isPicture), !number.allSatisfy(\.isPicture) { return [] }
+                if number.contains(where: { $0.background.distance(to: number.first!.background) > 40 }) { return [] }
+            }
+            digit = max(end, digit + 1)
+        }
         return cells
     }
 
@@ -682,6 +701,7 @@ struct LineAnalyser {
         let all = runs.map(\.text).joined(), marks = cells.filter { ScreenReader.isCJK($0.character) && $0.character.isLetter && !"ー一".contains($0.character) }
         // English with one odd letter in it is English that was misread.
         let latin = all.filter { $0.isLetter && !ScreenReader.isCJK($0) }.count
+        if !marks.isEmpty, marks.count * 12 <= latin { return false }
         if latin >= 5, !marks.isEmpty, marks.count * 5 <= latin, !marks.contains(where: { likeness($0) > 0.6 }) { return false }
         // Two texts read as one line: the letters are not where they were said to be.
         let roman = cells.filter { $0.character.isLetter && !ScreenReader.isCJK($0.character) && !$0.isPicture }
@@ -991,7 +1011,10 @@ struct LineAnalyser {
         }
         if isTag, let word = own.first(where: { $0.style != nil }) {
             // In a banner the words can differ in colour, and it goes on behind all of them.
-            let words = own.filter { $0.style != nil }, whole = words.count > 1 ? highlight(word, base).rect.union(highlight(words.last!, base).rect) : highlight(word, base).rect
+            let words = own.filter { $0.style != nil }, front = highlight(word, base).rect
+            let back = words.count > 1 ? highlight(words.last!, base).rect : front
+            // A tag cut off by the edge of its card ends in what is beside the card.
+            let whole = back.height > front.height * 1.3 ? front : front.union(back)
             let inside = limits.intersection(whole)
             // Dense letters hide its colour; it is at least as large as they are.
             if !inside.isNull, inside.height > 5 { limits = inside.union(CGRect(x: max(low, own.first!.x0), y: rect.minY, width: 2, height: rect.height)) }
