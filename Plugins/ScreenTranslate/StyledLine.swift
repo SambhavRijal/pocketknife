@@ -617,6 +617,7 @@ struct LineAnalyser {
             if end - digit > 1 {
                 let number = cells[digit..<end]
                 if number.contains(where: \.isPicture), !number.allSatisfy(\.isPicture), cells.contains(where: { $0.background.distance(to: number.first!.background) > 120 }) { return [] }
+                if number.contains(where: \.isPicture) { for i in digit..<end { cells[i].isPicture = true } }
             }
             digit = max(end, digit + 1)
         }
