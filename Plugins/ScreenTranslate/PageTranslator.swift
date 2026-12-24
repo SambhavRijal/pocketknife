@@ -16,7 +16,7 @@ final class PageTranslator {
     private var browser: BrowserLink.Browser?
     private var refused: Set<String> = []
     private var observer: NSObjectProtocol?
-    private var page = "", asked = 0, answers: [(Int, [PagePiece]?)] = []
+    private var page = "", origin = "", asked = 0, answers: [(Int, [PagePiece]?)] = []
     private var isPeeking = false, allowed: Set<String> = []
 
     init(source: String, target: String, translate: @escaping (_ items: [PageBatch.Item], _ language: String, _ answer: @escaping PageText.Answer) -> Void) {
@@ -59,10 +59,10 @@ final class PageTranslator {
         forgetPage()
     }
 
-    private func forgetPage() { page = ""; asked = 0; answers = [] }
+    private func forgetPage() { page = ""; origin = ""; asked = 0; answers = [] }
 
     /// Only a few letters when the page has the script already.
-    private static func quick(_ call: String) -> String { "window.__pocketknifeTranslate?window.__pocketknifeTranslate.\(call):'new'" }
+    private static func quick(_ call: String) -> String { "window.__pocketknifeTranslate&&window.__pocketknifeTranslate.take?window.__pocketknifeTranslate.\(call):'new'" }
 
     /// One look at the page. Returns how long to wait for the next, in milliseconds.
     private func step() async -> Int {
@@ -74,16 +74,23 @@ final class PageTranslator {
             }
             if !answers.isEmpty {
                 let now = answers; answers = []
-                _ = try await BrowserLink.run(Self.quick("put(\(Self.json(page)),\(Self.json(now)))"), in: browser)
+                // Another tab may be in front by now. It must not get to see this page's text.
+                let here = "(location.origin==='null'?location.href:location.origin)===\(Self.json(origin))"
+                let reply = try await BrowserLink.run("\(here)?(\(Self.quick("put(\(Self.json(page)),\(Self.json(now)))"))):'other'", in: browser)
+                if reply != "ok" { forgetPage() }
             }
+            guard !Task.isCancelled else { return 300 }
             // The next texts are fetched once most of the last are done, so what comes on screen never waits long.
             guard asked < 10 else { return 30 }
-            var reply = try await BrowserLink.run(Self.quick("take(24)"), in: browser)
-            if reply == "new" { reply = try await BrowserLink.run(PageScript.call("take(24)"), in: browser) }
+            let take = "take(24,\(Self.json(page)))"
+            var reply = try await BrowserLink.run(Self.quick(take), in: browser)
+            guard !Task.isCancelled else { return 300 }
+            if reply == "new" { reply = try await BrowserLink.run(PageScript.call(take), in: browser) }
+            guard !Task.isCancelled else { return 300 }
             guard browser == self.browser, let batch = try? JSONDecoder().decode(PageBatch.self, from: Data(reply.utf8)) else { return 200 }
             if batch.page != page {
                 forgetPage()
-                page = batch.page
+                page = batch.page; origin = batch.origin
                 if isPeeking { setPeeking(true) }
             }
             isBusyChanged?(batch.visible > 0)

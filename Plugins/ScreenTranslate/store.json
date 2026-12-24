@@ -12,6 +12,7 @@
   ],
   "features": [
     "Translates every app, image and video on every display",
+    "Translates a web page's own text in Dia, Chrome, Brave and Safari, once you allow it",
     "Same place, size, font and colours as the original",
     "Scrolls with the page, or translates once in Snapshot mode",
     "Hold ⌥ to peek at the original",
@@ -20,5 +21,5 @@
     "Skips text that's already in your language",
     "Fully on-device and offline"
   ],
-  "whatsNew": "Fixes a crash that could close Pocketknife when you scrolled with translations on.\n\nAlso new since 1.0.2: much faster, and closer to the look of the original page.\n\n- The first text usually appears in about a second, a full page in a few seconds\n- Translated text moves with the page; new text follows shortly after you scroll\n- Emoji and most icons stay as they are\n- Coloured words, highlights and badges keep their look, and badges show their full words\n- Common buttons and menus read naturally\n\nStill being worked on: text on photos and video, and very dense pages.\n\nFor full speed, download your language's fast model once in Settings ▸ Screen Translate ▸ Languages (macOS 26.4 or later)."
+  "whatsNew": "Web pages can now be translated in their own text, so fonts, badges, links and layout stay exactly the website's, also while you scroll. It uses the same translator on your Mac, and the page changes back when you stop.\n\nIt needs your OK once for each browser: allow Pocketknife to control it when macOS asks, and turn on \"Allow JavaScript from Apple Events\" in the browser's Developer menu. That switch lets apps you allow run scripts in your pages. Without it, translations are drawn over the page as before.\n\nEverywhere else:\n\n- Underlines and strikethroughs follow the translated words\n- Button text stays in the middle, and paragraphs keep their width\n- Better spacing around emoji and links\n\nStill being worked on: text on photos and video, and long words in small badges."
 }

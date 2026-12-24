@@ -10,7 +10,7 @@ struct PagePiece: Codable, Equatable {
 
 struct PageBatch: Decodable {
     struct Item: Decodable { let id: Int, isVisible: Bool, pieces: [PagePiece] }
-    let page: String, language: String, left: Int, visible: Int, isHidden: Bool, items: [Item]
+    let page: String, origin: String, language: String, left: Int, visible: Int, isHidden: Bool, items: [Item]
 }
 
 /// Translates sentences of a web page as a whole, with every link still on its own words.
@@ -56,6 +56,12 @@ final class PageText {
     func translate(_ items: [PageBatch.Item], from source: String, to target: String, answer: @escaping Answer) {
         var asking: [String: [Part]] = [:], texts: [String] = []
         for item in items {
+            let whole = item.pieces.map(\.text).joined()
+            if !whole.contains(where: \.isLetter) {
+                // Only a full stop, comma or bracket.
+                answer(item.id, Self.hasSpaces(target) ? item.pieces.map { .init(id: $0.id, text: Self.marks($0.text)) } : nil)
+                continue
+            }
             let sentences = Self.sentences(item.pieces), job = Job(item: item, count: sentences.count, answer: answer)
             for (i, pieces) in sentences.enumerated() {
                 let part = Part(job: job, index: i, pieces: pieces), text = part.marked
@@ -145,6 +151,10 @@ final class PageText {
             if piece.id < 0, let last = all.last, last.id < 0 { all[all.count - 1].text += piece.text } else { all.append(piece) }
         }
         job.answer(job.item.id, Self.spaced(all, target))
+    }
+
+    private static func marks(_ text: String) -> String {
+        String(text.map { ["。": ".", "、": ",", "，": ",", "．": ".", "（": "(", "）": ")", "：": ":", "；": ";"][$0] ?? $0 })
     }
 
     private static func hasSpaces(_ target: String) -> Bool { !["ja", "zh", "th"].contains(target.prefix(2)) }
