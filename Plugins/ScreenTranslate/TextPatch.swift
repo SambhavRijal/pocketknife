@@ -390,7 +390,7 @@ final class TextPatch: @unchecked Sendable {
                     for row in strokes(rows) where row >= y && row < y + h {
                         for col in max(0, Int(left) - x)..<min(w, max(0, Int(right) - x)) { mask[(row - y) * w + col] = 0 }
                     }
-                    for side in [Int(left)..<Int(line.minX + side), Int(line.maxX - side)..<Int(right)] {
+                    for side in [max(0, Int(left))..<max(0, min(frame.width, Int(line.minX + side))), max(0, Int(line.maxX - side))..<max(0, Int(right))] where !side.isEmpty {
                         let columns = side.filter { col in (Int(top)..<Int(bottom)).allSatisfy { lt_row_share(p.baseAddress, stride, Int32($0), Int32(col), Int32(col + 1), ground, 24) == 0 } }
                         for col in strokes(columns) where col >= x && col < x + w {
                             for row in max(0, Int(top) - y)..<min(h, max(0, Int(bottom) - y)) { mask[row * w + col - x] = 0 }

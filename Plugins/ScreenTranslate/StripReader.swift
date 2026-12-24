@@ -306,7 +306,7 @@ struct ReadLine: @unchecked Sendable {
         let letters = text.filter { !$0.isWhitespace }
         if letters.count > 2, let first = text.first, let second = letters.dropFirst().first, let gap = space(after: text.startIndex, frame), !gap.isEdge {
             let rest = letters.dropFirst(), size = CGFloat(gap.x1 - gap.x0)
-            let isNumber = first.isNumber && ScreenReader.isCJK(second) && second.isLetter && !"日月年時分秒件回人個本円位歳名番第点度万千億倍つ代泊枚台冊".contains(second)
+            let isNumber = first.isNumber && ScreenReader.isCJK(second) && second.isLetter && !"日月年時分秒件回人個本円位歳名番第点度万千億倍つ代泊枚台冊社店組階部章巻話曲杯匹頭軒席種類都道府県市区町村週曜月期級段品箱袋本個着足点位号丁目".contains(second)
             let isKnown = ScreenReader.isCJK(first) && CommonLabels.answer(String(rest), from: "ja", to: "en") != nil && CommonLabels.answer(letters, from: "ja", to: "en") == nil
             if size > rect.height * 0.25 && isNumber || size > rect.height * 0.12 && isKnown { line = part(text.index(after: text.startIndex)..<text.endIndex) }
         }
@@ -320,8 +320,13 @@ struct ReadLine: @unchecked Sendable {
         let whole = line
         line = line.aligned(frame)
         var parts: [ReadLine] = [], grounds: [(Int, Int)] = [], start = line.text.startIndex
-        for i in line.text.indices where !line.text[i].isWhitespace {
-            guard let gap = line.space(after: i, frame), gap.isEdge, CGFloat(gap.x1 - gap.x0) > rect.height * 0.5 else { continue }
+        // Three holes as wide as a letter in one line: these are the entries of a menu, not a sentence.
+        let spots = line.text.indices.filter { !line.text[$0].isWhitespace }
+        let gaps = spots.map { line.space(after: $0, frame) }
+        var holes = gaps.indices.filter { i in gaps[i].map { CGFloat($0.x1 - $0.x0) > rect.height * 0.95 } ?? false }
+        if holes.count < 3 || zip(holes, holes.dropFirst()).contains(where: { $1 - $0 < 2 }) { holes = [] }
+        for (k, i) in spots.enumerated() {
+            guard let gap = gaps[k], gap.isEdge || holes.contains(k), CGFloat(gap.x1 - gap.x0) > rect.height * 0.5 else { continue }
             let next = line.text.index(after: i)
             parts.append(line.part(start..<next))
             let y = Int(rect.midY) * frame.width
@@ -354,7 +359,7 @@ enum StripReader {
         // Lower ones let it find more of the small letters on a display that isn't Retina.
         let shared: CGFloat = frame.isCoarse ? 72 : 112, lowest: CGFloat = frame.isCoarse ? 230 : 400
         let count = min(5, Int((area.height - shared) / (lowest - shared)))
-        guard count > 1 else { return try mended(readTogether(frame, [area], language)[0], frame, area, language).map { $0.withFootnotes(frame) } }
+        guard count > 1 else { return try entries(mended(readTogether(frame, [area], language)[0], frame, area, language), frame, language).map { $0.withFootnotes(frame) } }
 
         // Strips share some rows, so a line at the edge of one is whole in the other.
         let height = ((area.height + shared * CGFloat(count - 1)) / CGFloat(count)).rounded(.up)
@@ -394,7 +399,37 @@ enum StripReader {
                 }
             }
         }
-        return try mended(lines, frame, area, language).map { $0.withFootnotes(frame) }
+        return try entries(mended(lines, frame, area, language), frame, language).map { $0.withFootnotes(frame) }
+    }
+
+    /// The entries of a menu read as one long sentence, without a space where the holes are: each
+    /// of them is read on its own.
+    @available(macOS 15, *)
+    private static func entries(_ lines: [ReadLine], _ frame: CapturedFrame, _ language: String) throws -> [ReadLine] {
+        var result: [ReadLine] = [], isDone = false
+        for line in lines {
+            let r = line.rect, size = r.height
+            guard !isDone, size > 10, r.width > size * 14, line.text.contains(where: ScreenReader.isCJK) else { result.append(line); continue }
+            let x0 = max(0, Int(r.minX)), x1 = min(frame.width, Int(r.maxX)), y0 = max(0, Int(r.minY + size * 0.15)), y1 = min(frame.height, Int(r.maxY - size * 0.15))
+            guard x1 > x0, y1 > y0 else { result.append(line); continue }
+            var parts: [(Int, Int)] = [], empty = Int.max
+            for x in x0..<x1 {
+                var low = 255, high = 0
+                for y in y0..<y1 { let l = Int(frame.luma[y * frame.width + x]); low = min(low, l); high = max(high, l) }
+                if high - low < 24 { if empty < .max { empty += 1 }; continue }
+                if empty == .max || CGFloat(empty) > size { parts.append((x, x + 1)) } else { parts[parts.count - 1].1 = x + 1 }
+                empty = 0
+            }
+            let spaces = line.text.split(whereSeparator: \.isWhitespace).count
+            guard (4...12).contains(parts.count), spaces < parts.count, parts.allSatisfy({ CGFloat($0.1 - $0.0) > size * 0.9 }) else { result.append(line); continue }
+            isDone = true
+            let whole = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+            let areas = parts.map { CGRect(x: CGFloat($0.0) - size * 0.45, y: r.minY - size * 0.6, width: CGFloat($0.1 - $0.0) + size * 0.9, height: size * 2.2).integral.intersection(whole) }
+            let found = try readTogether(frame, areas, language).map { $0.filter { abs($0.rect.midY - r.midY) < size * 0.4 } }
+            // Every one of them, or it stays as it was.
+            if found.allSatisfy({ !$0.isEmpty }) { result += found.joined() } else { result.append(line) }
+        }
+        return result
     }
 
     /// Now and then one line is recognised as two, with a letter between them that neither has.

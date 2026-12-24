@@ -294,7 +294,7 @@ struct LineAnalyser {
             guard hasInk, CGFloat(gap) >= size * 0.8, x - CGFloat(gap) - start < size * 1.3, x - CGFloat(gap) - start > size * 0.4 else { continue }
             let end = x - CGFloat(gap) + 1
             while x < cells[i].x1, isBlank(x) { x += 1 }
-            if i + 1 < cells.count, x < cells[i].x1, cells[i].x1 - x < size * 0.5 { cells[i + 1].x0 = x; cells[i + 1].colors = look(x, cells[i + 1].x1) }
+            if i + 1 < cells.count, x < cells[i].x1, x < cells[i + 1].x1, cells[i].x1 - x < size * 0.5 { cells[i + 1].x0 = x; cells[i + 1].colors = look(x, cells[i + 1].x1) }
             cells[i].x1 = end; cells[i].colors = look(cells[i].x0, end)
         }
         for i in cells.indices.dropFirst() where cells[i].x0 - cells[i - 1].x1 > 4 && !ScreenReader.isCJK(cells[i].character) && cells[i - 1].background.distance(to: base) > 12 {
@@ -1288,6 +1288,15 @@ struct LineAnalyser {
             runs[i - 1].text += runs[i].text; runs[i - 1].x1 = runs[i].x1
             runs.remove(at: i)
         }
+        // A badge such as "LIVE" whose first and last letters were measured outside of its colour.
+        var tail = runs.count
+        while tail > 0, runs[tail - 1].style != nil, !runs[tail - 1].text.isEmpty, runs[tail - 1].text.allSatisfy({ $0.isASCII && $0.isLetter }),
+              tail == runs.count || runs[tail].x0 - runs[tail - 1].x1 < em * 0.15 { tail -= 1 }
+        if tail > 0, runs.count - tail > 1, runs[tail...].reduce(0, { $0 + $1.text.count }) < 6, let own = runs[tail...].first(where: { $0.style!.background.distance(to: base) > 60 }) {
+            var whole = own
+            whole.text = runs[tail...].map(\.text).joined(); whole.x0 = runs[tail].x0; whole.x1 = runs[runs.count - 1].x1
+            runs.replaceSubrange(tail..., with: [whole])
+        }
         for i in runs.indices {
             // An opening bracket at the end is the round edge of the tag behind it.
             if i + 1 < runs.count, runs[i].style != nil, runs[i].text.count > 1, let last = runs[i].text.last, "（([「〔【".contains(last) { runs[i].text.removeLast() }
@@ -1300,7 +1309,10 @@ struct LineAnalyser {
                 if style.background.distance(to: base) > 20 {
                     let h = highlight(runs[i], style.background)
                     // Less than the letters are high is only a part of a badge.
-                    if i > 0, h.rect.height < rect.height * 0.45, runs[i].text.count < 5 {
+                    // And a "LIVE" or "NEW" after Japanese words says the same in any language: its badge stays as it is.
+                    let isPlain = i == runs.count - 1 && style.background.distance(to: base) > 60 && runs[i].text.count < 6 && runs[i].text.allSatisfy { $0.isASCII && $0.isLetter }
+                        && runs[..<i].contains { $0.text.contains(where: ScreenReader.isCJK) }
+                    if i > 0, isPlain || h.rect.height < rect.height * 0.45, runs[i].text.count < 6 {
                         let (area, _) = picture(runs[i])
                         runs[i] = Run(text: "", x0: area.minX, x1: area.maxX, style: nil, isBarrier: false)
                         runs[i].picture = area

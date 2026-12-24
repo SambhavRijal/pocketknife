@@ -405,7 +405,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                     let whole = frame.rows(Int(area.minY), Int(area.maxY))
                     var hasher = Hasher()
                     for hash in frame.hashes[whole.lowerBound * n..<whole.upperBound * n] { hasher.combine(hash) }
-                    let look = hasher.finalize(), isAgain = found.isEmpty && self.lastRead.area == area && self.lastRead.look == look
+                    let look = hasher.finalize(), isAgain = self.lastRead.area == area && self.lastRead.look == look
                     self.lastRead = (area, look)
                     let done = isAgain ? whole : frame.rows(max(Int(area.minY), reading.readFrom ?? 0), end)
                     // Now that the language is settled, labels that were left alone can be told.
