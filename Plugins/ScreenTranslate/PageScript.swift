@@ -11,6 +11,8 @@ enum PageScript {
 
     static let source = #"""
     const SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','TEXTAREA','INPUT','SELECT','OPTION','CODE','PRE','KBD','SAMP','RT','RP','CANVAS','VIDEO','AUDIO','OBJECT','EMBED','MATH','HEAD']);
+    // Signs that only say where a line may break. In the middle of a word they hide what it is.
+    const UNSEEN = /[\u00ad\u200b\u2060\ufeff]/g;
     const LETTER = /\p{L}/u, token = Math.random().toString(36).slice(2);
     let next = 1, peeking = false, stopped = false, alive = Date.now();
     const segs = new Map(), owner = new WeakMap(), known = new Map(), roots = new WeakSet(), looks = new Map();
@@ -92,7 +94,7 @@ enum PageScript {
         while (all.length && (all[all.length - 1].filler || all[all.length - 1].top.nodeType === 3 && !all[all.length - 1].node.data.trim())) all.pop();
         const run = all.filter(r => !r.filler);
         if (!run.length || run.some(r => owner.has(r.node))) return;
-        const pieces = run.map((r, i) => [r.top.nodeType === 1 && !r.isPlain ? i : -1, r.node.data.replace(/\s+/g, ' ')]);
+        const pieces = run.map((r, i) => [r.top.nodeType === 1 && !r.isPlain ? i : -1, r.node.data.replace(UNSEEN, '').replace(/\s+/g, ' ')]);
         const text = pieces.map(p => p[1]).join('');
         // A full stop on its own, after a footnote, still has to go with the language.
         if (!LETTER.test(text) && !/^\s*[\u3001\u3002\uff08\uff09\uff0c\uff0e\uff1a\uff1b]+\s*$/.test(text)) return;
@@ -232,9 +234,9 @@ enum PageScript {
             let b = seg.parent;
             while (b.parentElement && getComputedStyle(b).display === 'inline') b = b.parentElement;
             seg.boxes = [b];
-            for (let p = b.parentElement, i = 0; p && i < 2; p = p.parentElement, i++) if (getComputedStyle(p).overflowX === 'hidden' && p.offsetHeight < 120) { seg.boxes.push(p); break; }
+            for (let p = b.parentElement, i = 0; p && i < 5; p = p.parentElement, i++) if (getComputedStyle(p).overflowX === 'hidden' && p.offsetHeight < 120) { seg.boxes.push(p); break; }
         }
-        for (const b of seg.boxes) if (!before.has(b)) before.set(b, size(b));
+        for (const b of seg.boxes) if (!before.has(b)) before.set(b, { ...size(b), text: seg.boxes[0] });
     }
     function fit() {
         let left = [...before].filter(([b, m]) => m.h > 0 && b.isConnected);
@@ -248,7 +250,12 @@ enum PageScript {
             if (!left.length) return;
             for (const [b, m] of left) {
                 if (k) style(b, 'fontSize', m.font * k + 'px');
-                else if (getComputedStyle(b).overflowX === 'hidden' && isBlock(b)) style(b, 'textOverflow', 'ellipsis');
+                else if (m.tall !== true && m.h < m.font * 2.4 && getComputedStyle(b).overflowY !== 'visible') {
+                    // One line, and the rest would be cut off below it.
+                    const t = m.text;
+                    style(b, 'fontSize', m.font + 'px'); style(t, 'whiteSpace', 'nowrap'); style(t, 'textOverflow', 'ellipsis');
+                    if (isBlock(t)) style(t, 'overflow', 'hidden');
+                } else if (getComputedStyle(b).overflowX === 'hidden' && isBlock(b)) style(b, 'textOverflow', 'ellipsis');
             }
         }
     }
@@ -287,15 +294,18 @@ enum PageScript {
     // text to read, and the translation is back before anything is drawn.
     function lend(event) {
         if (stopped || peeking) return;
+        const isClick = ['click', 'dblclick', 'submit'].includes(event.type);
         let e = event.composedPath()[0], near = [];
+        if (event.type === 'keydown' && (event.metaKey || event.ctrlKey || event.isComposing || !(event.key.length === 1 || event.key === 'Enter' || event.key === 'F2') || event.key === ' ' || e?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e?.tagName))) return;
         if (e?.nodeType === 3) e = e.parentElement;
         if (!e || e.nodeType !== 1) return;
         const shown = [...segs.values()].filter(s => s.isShown);
-        for (let up = e, i = 0; up && i < 12; up = up.parentElement || up.getRootNode().host, i++) {
-            const inside = shown.filter(s => up.contains(s.parent) || s.parent === up || s.run.some(r => up.contains(r.node)));
-            if (inside.length > 80 && near.length) break;
-            near = inside;
-            if (inside.length > 80) break;
+        // A button can read a text far away from it, so all are given back where that is quick.
+        if (shown.length <= (isClick ? 1500 : 500)) near = shown;
+        else for (let up = e, i = 0; up && i < 12; up = up.parentElement || up.getRootNode().host, i++) {
+            const inside = shown.filter(s => up.contains(s.parent) || s.run.some(r => up.contains(r.node)));
+            near = [...new Set([...near, ...inside])];
+            if (inside.length > 200) break;
         }
         if (!near.length) return;
         const selection = e.ownerDocument.getSelection(), at = selection && selection.rangeCount && !selection.isCollapsed ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] : null;
@@ -314,6 +324,8 @@ enum PageScript {
             });
             try { if (at && at[0].isConnected && at[2].isConnected) selection.setBaseAndExtent(...at); } catch {}
         };
+        // Where a press decides what gets selected, the translation has to be back before that.
+        if (!isClick) (e.ownerDocument.defaultView || window).addEventListener(event.type, back, { once: true });
         // Right after the page's own handlers, and at the latest before the next picture is drawn.
         const next = new MessageChannel();
         next.port1.onmessage = () => { next.port1.close(); back(); };
@@ -322,7 +334,7 @@ enum PageScript {
     }
     function listen(doc) {
         for (const kind of ['focusin', 'keydown', 'beforeinput', 'paste', 'drop']) doc.addEventListener(kind, guard, true);
-        for (const kind of ['click', 'dblclick', 'submit']) (doc.defaultView || doc).addEventListener(kind, lend, true);
+        for (const kind of ['click', 'dblclick', 'submit', 'pointerdown', 'mousedown', 'mouseup', 'contextmenu', 'keydown']) (doc.defaultView || doc).addEventListener(kind, lend, true);
     }
 
     // The page's own changes are looked at first, then ours are not reported.

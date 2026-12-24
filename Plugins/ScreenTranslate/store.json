@@ -12,7 +12,7 @@
   ],
   "features": [
     "Translates every app, image and video on every display",
-    "Translates a web page's own text in Dia, Chrome, Brave and Safari, once you allow it",
+    "Can translate a web page's own text in Dia, Chrome, Brave and Safari, once you allow it",
     "Same place, size, font and colours as the original",
     "Scrolls with the page, or translates once in Snapshot mode",
     "Hold ⌥ to peek at the original",
@@ -21,5 +21,5 @@
     "Skips text that's already in your language",
     "Fully on-device and offline"
   ],
-  "whatsNew": "Web pages can now be translated in their own text, so fonts, badges, links and layout stay exactly the website's, also while you scroll. It uses the same translator on your Mac, and the page changes back when you stop.\n\nIt needs your OK once for each browser: allow Pocketknife to control it when macOS asks, and turn on \"Allow JavaScript from Apple Events\" in the browser's Developer menu. That switch lets apps you allow run scripts in your pages. Without it, translations are drawn over the page as before.\n\nEverywhere else:\n\n- Underlines and strikethroughs follow the translated words\n- Button text stays in the middle, and paragraphs keep their width\n- Better spacing around emoji and links\n\nStill being worked on: text on photos and video, and long words in small badges."
+  "whatsNew": "Translations drawn over the screen look closer to the original:\n\n- Underlines and strikethroughs follow the translated words\n- Button text stays in the middle, and paragraphs keep their width\n- Better spacing around emoji and links\n\nNew, and off until you switch it on: Settings ▸ Screen Translate ▸ Browsers. It translates a web page's own text, so fonts, badges, links and layout stay the website's while you scroll, and the page changes back when you stop. It uses the same translator on your Mac.\n\nEach browser needs your OK once: allow Pocketknife to control it when macOS asks, and turn on \"Allow JavaScript from Apple Events\" in its Developer menu. That switch lets apps you allow run scripts in your pages, so leave it off if you'd rather not. What you type is never changed, but if a site copies its own text into an edit field, check the field before saving.\n\nStill being worked on: text in pictures and video, and long words in small badges."
 }

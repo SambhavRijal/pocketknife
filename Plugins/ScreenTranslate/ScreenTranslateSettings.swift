@@ -49,7 +49,8 @@ final class ScreenTranslateSettings {
         let interval = d.double(forKey: "screenTranslate.lookInterval")
         liveInterval = interval > 0 ? interval : 0.3
         matchColors = d.object(forKey: "screenTranslate.matchColors") as? Bool ?? true
-        translatesPages = d.object(forKey: "screenTranslate.translatesPages") as? Bool ?? true
+        // New, and it needs two permissions, so it waits to be asked for.
+        translatesPages = d.object(forKey: "screenTranslate.translatesPages") as? Bool ?? false
         showInMenuBar = d.object(forKey: "screenTranslate.showInMenuBar") as? Bool ?? true
     }
 
