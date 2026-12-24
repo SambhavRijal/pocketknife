@@ -77,11 +77,18 @@ final class CapturedFrame {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
+    /// The rows from one to another, as far as they are in the picture. Texts that scrolled out
+    /// lie wholly above or below it, and then there are none.
+    func rows(_ from: Int, _ to: Int) -> Range<Int> {
+        let start = min(max(from, 0), height)
+        return start..<max(start, min(to, height))
+    }
+
     /// The hashes of the rows behind an area.
     func rowHashes(x: Int, y: Int, width w: Int, height h: Int) -> [UInt64] {
         let n = Int(LT_STRIPS), strip = max(1, width / n)
         let columns = min(n - 1, max(0, x / strip))...min(n - 1, max(0, (x + w - 1) / strip))
-        return (max(0, y)..<min(height, y + h)).flatMap { row in columns.map { hashes[row * n + $0] } }
+        return rows(y, y + h).flatMap { row in columns.map { hashes[row * n + $0] } }
     }
 
     /// An area as 0 (background) to 255 (text).
@@ -98,7 +105,7 @@ final class CapturedFrame {
 
     /// Nothing but background in this column.
     func isEmpty(column x: Int, _ y0: Int, _ y1: Int) -> Bool {
-        guard x > 0, x < width else { return true }
+        guard x > 0, x < width, y0 >= 0, y0 < y1, y1 <= height else { return true }
         let first = Int(luma[y0 * width + x])
         return (y0..<y1).allSatisfy { abs(Int(luma[$0 * width + x]) - first) < 10 }
     }

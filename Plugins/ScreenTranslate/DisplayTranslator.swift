@@ -185,7 +185,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         for p in patches where p.visibleRows != nil || p.y < 0 || p.y + p.height > h {
             let r = p.textRect, s0 = max(0, Int(r.minX) / strip), s1 = min(n - 1, Int(r.maxX) / strip)
             guard s0 <= s1 else { continue }
-            for y in max(0, Int(r.minY) - 2)..<max(0, min(h, Int(r.maxY) + 2)) where y >= Int(r.minY) - 2 { for s in s0...s1 { covered[y * n + s] = true } }
+            for y in frame.rows(Int(r.minY) - 2, Int(r.maxY) + 2) { for s in s0...s1 { covered[y * n + s] = true } }
         }
         var isNew = [Bool](repeating: false, count: n * h)
         if tried.count > 100_000 { tried = [] }
@@ -219,7 +219,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         let x0 = max(0, left * strip - pad), x1 = right == n - 1 ? w : min(w, (right + 1) * strip + pad)
         // Text cut off at the side would be misread, so only leave out empty columns.
         let isWide = x1 - x0 > w * 6 / 10 || !frame.isEmpty(column: x0, y0, y1) || !frame.isEmpty(column: x1, y0, y1)
-        return (CGRect(x: isWide ? 0 : x0, y: y0, width: isWide ? w : x1 - x0, height: y1 - y0), max(top, y0)..<min(bottom + 1, y1), bottom >= y1 || top < y0, isNew)
+        return (CGRect(x: isWide ? 0 : x0, y: y0, width: isWide ? w : x1 - x0, height: y1 - y0), frame.rows(max(top, y0), min(bottom + 1, y1)), bottom >= y1 || top < y0, isNew)
     }
 
     private static func holds(_ isNew: [Bool], _ rect: CGRect, _ frame: CapturedFrame) -> Bool {
@@ -279,14 +279,14 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
                     let end = isLast ? frame.height : min(Int(area.maxY), max(reading.unreadFrom ?? .max, Int(area.minY) + Int(area.height) / 3))
                     let n = Int(LT_STRIPS)
                     if self.seen.count > 400_000 { self.seen = [] }
-                    let start = min(end, max(Int(area.minY), reading.readFrom ?? 0))
-                    self.seen.formUnion(frame.hashes[start * n..<end * n])
-                    for rows in reading.cutOff { self.cutOff.formUnion(frame.hashes[rows.lowerBound * n..<min(frame.height, rows.upperBound) * n]) }
+                    let done = frame.rows(max(Int(area.minY), reading.readFrom ?? 0), end)
+                    self.seen.formUnion(frame.hashes[done.lowerBound * n..<done.upperBound * n])
+                    for cut in reading.cutOff.map({ frame.rows($0.lowerBound, $0.upperBound) }) { self.cutOff.formUnion(frame.hashes[cut.lowerBound * n..<cut.upperBound * n]) }
                     isNew = !found.isEmpty || hasMore || end < rows.upperBound
                     if !isNew || !hasMore, !options.readsOnce { self.hasRead = true }
                     self.add(found, from: frame)
                     // What has no translation now won't get one by reading the same again.
-                    for y in start..<end {
+                    for y in done {
                         for hash in frame.hashes[y * n..<(y + 1) * n] where self.textRows.contains(hash) { self.tried.insert(Self.key(hash, y)) }
                     }
                 case .failure(let error):

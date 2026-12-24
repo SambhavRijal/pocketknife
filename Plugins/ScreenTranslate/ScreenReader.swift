@@ -157,11 +157,11 @@ enum ScreenReader {
             // Text cut off by the edge would be misread; it's read once it's whole.
             let edge: CGFloat = 2
             if rect.minY <= area.minY + edge || isCut(Int(area.minY), rect, rect.minY - area.minY) {
-                if area.minY == 0 { cutOff.append(0..<Int(rect.maxY)) } else { readFrom = max(readFrom ?? 0, Int(rect.maxY) + 2) }
+                if area.minY == 0 { cutOff.append(frame.rows(0, Int(rect.maxY))) } else { readFrom = max(readFrom ?? 0, Int(rect.maxY) + 2) }
                 continue
             }
             if rect.maxY >= area.maxY - edge || isCut(Int(area.maxY) - 1, rect, area.maxY - rect.maxY) {
-                if Int(area.maxY) >= frame.height { cutOff.append(Int(rect.minY)..<frame.height) }
+                if Int(area.maxY) >= frame.height { cutOff.append(frame.rows(Int(rect.minY), frame.height)) }
                 cut = min(cut ?? rect.minY, rect.minY)
                 continue
             }
