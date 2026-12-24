@@ -75,4 +75,8 @@ void lt_fill(const uint8_t *bgra, int stride, int px, int py, int pw, int ph,
 
 /* How alike two ink maps are (0...1), and how much ink each holds. */
 double lt_likeness(const uint8_t *a, const uint8_t *b, int n, double *massA, double *massB);
+/// Finds lines drawn under or through text in one area, at least `least` pixels long and at most
+/// `thick` high. Paints them over in `out` and `luma` if given. Returns how many there are.
+int lt_unline(const uint8_t *s, int stride, int w, int h, int x0, int y0, int x1, int y1, int least, int thick, uint8_t *out, uint8_t *luma);
+
 #endif

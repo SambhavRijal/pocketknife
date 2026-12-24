@@ -398,3 +398,57 @@ double lt_likeness(const uint8_t *a, const uint8_t *b, int n, double *massA, dou
     *massA = sa; *massB = sb;
     return aa > 0 && bb > 0 ? dot * dot / (aa * bb) : 0;
 }
+
+int lt_unline(const uint8_t *s, int stride, int w, int h, int x0, int y0, int x1, int y1,
+              int least, int thick, uint8_t *out, uint8_t *luma) {
+    if (x0 < 0) x0 = 0;
+    if (x1 > w) x1 = w;
+    if (y0 < 2) y0 = 2;
+    if (y1 > h - 2) y1 = h - 2;
+    int found = 0;
+    #define PX(x, y) (s + (size_t)(y)*stride + (size_t)(x)*4)
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; ) {
+            const uint8_t *c = PX(x, y);
+            int e = x + 1;
+            while (e < x1 && dist3(PX(e, y), c) <= 24) e++;
+            int a = x;
+            x = e;
+            if (e - a < least) continue;
+            /* The row above is something else, or this is the background or the inside of a box. */
+            int other = 0;
+            for (int i = a; i < e; i++) other += dist3(PX(i, y-1), c) > 40;
+            if (other * 100 < (e - a) * 55) continue;
+            int end = y + 1;
+            for (; end < h - 1 && end - y <= thick; end++) {
+                int same = 0;
+                for (int i = a; i < e; i++) same += dist3(PX(i, end), c) <= 40;
+                if (same * 100 < (e - a) * 80) break;
+            }
+            if (end - y > thick) continue;
+            other = 0;
+            for (int i = a; i < e; i++) other += dist3(PX(i, end), c) > 40;
+            if (other * 100 < (e - a) * 55) continue;
+            found++;
+            if (!out) continue;
+            /* A blended row on either side belongs to it as well. */
+            int top = y, foot = end;
+            #define EVEN(row, next) ({ int n_ = 0; const uint8_t *m_ = PX((a + e) / 2, row); \
+                for (int i = a; i < e; i++) n_ += dist3(PX(i, row), m_) <= 24 && dist3(PX(i, row), PX(i, next)) > 24; n_ * 100 > (e - a) * 70; })
+            if (top > 2 && EVEN(top-1, top-2)) top--;
+            if (foot < h - 2 && EVEN(foot, foot+1)) foot++;
+            for (int i = a; i < e; i++) {
+                const uint8_t *up = PX(i, top-1), *down = PX(i, foot);
+                const uint8_t *p = dist3(up, down) <= 60 || dist3(up, c) > dist3(down, c) ? up : down;
+                for (int row = top; row < foot; row++) {
+                    uint8_t *q = out + (size_t)row*stride + (size_t)i*4;
+                    q[0] = p[0]; q[1] = p[1]; q[2] = p[2];
+                    luma[(size_t)row*w + i] = (uint8_t)((p[0]*29 + p[1]*150 + p[2]*77) >> 8);
+                }
+            }
+        }
+    }
+    #undef PX
+    #undef EVEN
+    return found;
+}

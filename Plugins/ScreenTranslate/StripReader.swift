@@ -26,7 +26,7 @@ enum StripReader {
         // Vision overlooks lines in very flat pictures, so no strip is lower than this.
         let shared: CGFloat = 112, lowest: CGFloat = 400
         let count = min(5, Int((area.height - shared) / (lowest - shared)))
-        guard count > 1 else { return try readTogether(frame, [area], language)[0] }
+        guard count > 1 else { return try mended(readTogether(frame, [area], language)[0], frame, area, language) }
 
         // Strips share some rows, so a line at the edge of one is whole in the other.
         let height = ((area.height + shared * CGFloat(count - 1)) / CGFloat(count)).rounded(.up)
@@ -66,7 +66,37 @@ enum StripReader {
                 }
             }
         }
-        return lines
+        return try mended(lines, frame, area, language)
+    }
+
+    /// Now and then one line is recognised as two, with a letter between them that neither has.
+    /// Seen on its own it is read in one go.
+    @available(macOS 15, *)
+    private static func mended(_ lines: [ReadLine], _ frame: CapturedFrame, _ area: CGRect, _ language: String) throws -> [ReadLine] {
+        var pairs: [(Int, Int)] = []
+        for i in lines.indices { for j in lines.indices where i != j {
+            let a = lines[i].rect, b = lines[j].rect, size = min(a.height, b.height), gap = b.minX - a.maxX
+            guard gap > size * 0.2, gap < size * 1.7, abs(a.midY - b.midY) < size * 0.2, abs(a.height - b.height) < size * 0.25, size > 8 else { continue }
+            let y0 = max(0, Int(a.minY + size * 0.15)), y1 = min(frame.height, Int(a.maxY - size * 0.15))
+            let inked = (max(0, Int(a.maxX))..<min(frame.width, Int(b.minX))).reduce(0) { sum, x in
+                let first = Int(frame.luma[y0 * frame.width + x])
+                return sum + ((y0..<y1).contains { abs(Int(frame.luma[$0 * frame.width + x]) - first) > 40 } ? 1 : 0)
+            }
+            if CGFloat(inked) > size * 0.25 { pairs.append((i, j)) }
+        } }
+        guard !pairs.isEmpty else { return lines }
+        let some = Array(pairs.prefix(5))
+        let areas = some.map { i, j in lines[i].rect.union(lines[j].rect).insetBy(dx: -lines[i].rect.height, dy: -lines[i].rect.height * 0.6).integral.intersection(area) }
+        var gone: Set<Int> = [], new: [ReadLine] = []
+        for (pair, found) in zip(some, try readTogether(frame, areas, language)) {
+            let whole = lines[pair.0].rect.union(lines[pair.1].rect)
+            guard !gone.contains(pair.0), !gone.contains(pair.1),
+                  let one = found.first(where: { abs($0.rect.minX - whole.minX) < whole.height * 0.5 && abs($0.rect.maxX - whole.maxX) < whole.height * 0.5 && abs($0.rect.midY - whole.midY) < whole.height * 0.4 }),
+                  one.text.count > lines[pair.0].text.count + lines[pair.1].text.count else { continue }
+            gone.formUnion([pair.0, pair.1])
+            new.append(one)
+        }
+        return lines.indices.filter { !gone.contains($0) }.map { lines[$0] } + new
     }
 
     /// The newer interface prepares its own models.

@@ -103,6 +103,29 @@ final class CapturedFrame {
         return ink
     }
 
+    /// The same picture without the lines under links and through old prices, which would be taken
+    /// for part of the letters. Itself if there are none.
+    func withoutLines(around lines: [CGRect]) -> CapturedFrame {
+        let across = Int32(width * 4), w = Int32(width), h = Int32(height)
+        func each(_ out: UnsafeMutablePointer<UInt8>?, _ gray: UnsafeMutablePointer<UInt8>?, _ p: UnsafePointer<UInt8>?) -> [CGRect] {
+            lines.filter { r in
+                lt_unline(p, across, w, h, Int32(r.minX - r.height * 0.3), Int32(r.minY + r.height * 0.3), Int32(r.maxX + r.height * 0.3), Int32(r.maxY + 3),
+                          Int32(r.height * 1.5), Int32(max(4, r.height * 0.16)), out, gray) > 0
+            }
+        }
+        guard !bgra.withUnsafeBufferPointer({ each(nil, nil, $0.baseAddress) }).isEmpty else { return self }
+        var pixels = bgra, gray = luma
+        _ = bgra.withUnsafeBufferPointer { p in pixels.withUnsafeMutableBufferPointer { out in gray.withUnsafeMutableBufferPointer { g in each(out.baseAddress, g.baseAddress, p.baseAddress) } } }
+        return CapturedFrame(self, pixels, gray)
+    }
+
+    private init(_ other: CapturedFrame, _ pixels: [UInt8], _ gray: [UInt8]) {
+        sample = other.sample; surface = other.surface; width = other.width; height = other.height
+        hashes = other.hashes; colorSpace = other.colorSpace
+        luma = gray
+        bgra = pixels
+    }
+
     /// Nothing but background in this column.
     func isEmpty(column x: Int, _ y0: Int, _ y1: Int) -> Bool {
         guard x > 0, x < width, y0 >= 0, y0 < y1, y1 <= height else { return true }

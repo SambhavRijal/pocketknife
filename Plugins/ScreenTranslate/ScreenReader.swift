@@ -182,11 +182,12 @@ enum ScreenReader {
         }
         // Looking at every letter takes longer than reading them, so all lines are done at once.
         var parts = [[StyledLine]](repeating: [], count: found.count)
+        nonisolated(unsafe) let plain = frame.withoutLines(around: found.map(\.rect))
         parts.withUnsafeMutableBufferPointer { parts in
             nonisolated(unsafe) let parts = parts
             let found = found
             DispatchQueue.concurrentPerform(iterations: found.count) { i in
-                parts[i] = LineAnalyser(frame: frame, line: found[i]).lines()
+                parts[i] = LineAnalyser(frame: plain, line: found[i]).lines()
             }
         }
         let lines = joinRows(parts.flatMap { $0 })

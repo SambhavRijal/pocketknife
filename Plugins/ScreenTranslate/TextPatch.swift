@@ -41,6 +41,8 @@ final class TextPatch: @unchecked Sendable {
     private let anchor: Anchor
     private var font: FontMatcher.Match
     private var spanWeights: [NSFont.Weight] = []
+    /// The line under or through every style, in the same order as the weights.
+    private var rules: [RuleBox?] = []
     private let baseline: CGFloat, inkLeft: CGFloat, inkRight: CGFloat   // inside the patch
     /// How much further in the first line starts than the others.
     private let indent: CGFloat
@@ -63,6 +65,14 @@ final class TextPatch: @unchecked Sendable {
             return nil
         }).first else { return nil }
         var x = Int(r.minX), y = Int(r.minY), w = Int(r.width), h = Int(r.height)
+        let ruled = block.pieces.flatMap { piece -> [Rule?] in
+            guard case .words(_, let own, let spans) = piece.content else { return [] }
+            return ([own] + spans.map(\.style)).map { Self.rule($0, block, frame) }
+        }
+        if let lowest = ruled.compactMap({ $0.map { $0.top + $0.thickness } }).max() {
+            // Its own line goes along with the words, so it has to be inside.
+            h = max(h, min(Int(screen.maxY), Int(block.lines.last!.minY) + lowest + 2) - y)
+        }
         let lineH = Int(block.lineHeight), fw = Int32(frame.width), fh = Int32(frame.height), count = block.lines.count
         let blockLeft = block.lines.map(\.minX).min()!
 
@@ -78,11 +88,26 @@ final class TextPatch: @unchecked Sendable {
         // values at the end of a row. Spare room beside it may hold a longer word.
         var left: Int32 = 0, right: Int32 = 0
         let limit = Int32(max(w, lineH * 12))
+        let rows = (Int32(r.midY - r.height / 6), Int32(r.midY + r.height / 6))
+        /// The side of a button or card, and not the next word. The edge of the screen counts for a page.
+        func isEdge(_ at: Int32, _ inside: Int, _ isPage: Bool) -> Bool {
+            guard at > 0, at < fw - 1 else { return isPage }
+            let own = Int(rows.0) * frame.width
+            if lt_is_border(frame.luma, fw, at, rows.0, rows.1, Int32(frame.luma[own + min(frame.width - 1, max(0, inside))])) != 0 { return true }
+            // Or simply another colour from there on, over the whole height.
+            let step = Int(at) < inside ? -1 : 1
+            return (0..<4).allSatisfy { k in
+                let x = Int(at) + k * step
+                guard x >= 0, x < frame.width else { return true }
+                let first = Int(frame.luma[Int(r.minY) * frame.width + x])
+                return Swift.stride(from: Int(r.minY), to: Int(r.maxY), by: 2).allSatisfy { abs(Int(frame.luma[$0 * frame.width + x]) - first) <= 12 }
+            }
+        }
         // Headings in the middle of a wide page have a lot of room on both sides.
         let isMiddle = count == 1 && highlights.isEmpty && { () -> Bool in
             var l: Int32 = 0, r2: Int32 = 0
             lt_free_space(frame.luma, fw, fh, Int32(x), Int32(block.rect.minY + block.lineHeight * 0.1), Int32(w), Int32(block.lineHeight * 0.8), fw, &l, &r2)
-            return l > Int32(lineH * 2) && r2 > Int32(lineH * 2) && abs(l - r2) <= Int32(max(4, lineH / 3))
+            return l > Int32(lineH * 2) && r2 > Int32(lineH * 2) && abs(l - r2) <= Int32(max(4, lineH / 3)) && isEdge(Int32(x) - 1 - l, x - 1, true) == isEdge(Int32(x + w) + r2, x + w, true)
         }()
         // The text's own rows, without the margin: something close above or below isn't beside it.
         let core = block.rect.insetBy(dx: 0, dy: count == 1 ? block.lineHeight * 0.1 : 0).integral.intersection(screen)
@@ -93,7 +118,7 @@ final class TextPatch: @unchecked Sendable {
         if count == 1, highlights.isEmpty {
             var l: Int32 = 0, r2: Int32 = 0
             lt_free_space(frame.luma, fw, fh, Int32(x), Int32(r.midY - r.height / 6), Int32(w), Int32(r.height / 3), limit, &l, &r2)
-            if l > 0, r2 > 0, l < Int32(lineH * 2), r2 < Int32(lineH * 2), abs(l - r2) <= Int32(max(4, lineH / 4)) {
+            if l > 0, r2 > 0, l < Int32(lineH * 4), r2 < Int32(lineH * 4), abs(l - r2) <= Int32(max(4, lineH / 4)), isEdge(Int32(x) - 1 - l, x - 1, false), isEdge(Int32(x + w) + r2, x + w, false) {
                 isInside = true; left = l; right = r2
             }
         }
@@ -109,7 +134,7 @@ final class TextPatch: @unchecked Sendable {
             anchor = isCentred ? .centre : .left
         } else if !highlights.isEmpty && !isInside {
             anchor = .left // a tag stays where it starts
-        } else if isInside || isMiddle || !isBeside && left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) {
+        } else if isInside || isMiddle || !isBeside && left > 2 && left < limit && right < limit && abs(left - right) <= Int32(max(4, lineH / 4)) && isEdge(Int32(x) - 1 - left, x - 1, true) == isEdge(Int32(x + w) + right, x + w, true) {
             anchor = .centre
         } else if Int(right) < lineH && Int(left) > lineH * 3 && w < lineH * 9 {
             anchor = .right
@@ -158,6 +183,10 @@ final class TextPatch: @unchecked Sendable {
             for piece in block.pieces {
                 if case .picture(let rect) = piece.content { mark(rect, nil) }
             }
+            for rule in ruled.compactMap({ $0 }) { for line in block.lines {
+                let reach = line.height * 0.3
+                mark(CGRect(x: line.minX - reach, y: line.minY + CGFloat(rule.top) - 1, width: line.width + reach * 2, height: CGFloat(rule.thickness) + 2), block.background.bytes)
+            } }
             for h in highlights { mark(h, nil) }
             lt_fill(p.baseAddress, stride, px, py, pw, ph, mask, block.background.bytes, &plain)
         }
@@ -190,23 +219,63 @@ final class TextPatch: @unchecked Sendable {
             return frame.cgImage(rect.integral)
         }
 
-        font = Self.match(block.sample, style.background, block.language, frame)
+        let main = ruled.compactMap { $0 }.first { $0.sample == block.sample.rect }
+        font = Self.match(block.sample, style.background, block.language, frame, main)
         baseline = block.sample.rect.minY - CGFloat(y) + font.baseline
         inkLeft = (block.lines[0].minX - indent) - CGFloat(x) + (block.sample.rect.minX == block.lines[0].minX ? font.left : 1)
         inkRight = block.lines[0].maxX - CGFloat(x)
+        let foot = block.sample.rect.minY + font.baseline - block.lines.min { abs($0.midY - block.sample.rect.midY) < abs($1.midY - block.sample.rect.midY) }!.minY
         for piece in block.pieces {
             guard case .words(let text, let own, let spans) = piece.content else { continue }
             for look in [own] + spans.map(\.style) {
                 // Two letters say little about weight.
                 let isEnough = look.sample.text.count > 2 && look.sample.rect != block.sample.rect && text.count > 2
-                let own = isEnough ? Self.match(look.sample, look.background, block.language, frame).weight : font.weight
+                let rule = ruled[spanWeights.count]
+                let own = isEnough ? Self.match(look.sample, look.background, block.language, frame, rule).weight : font.weight
+                rules.append(rule.map { RuleBox($0, below: CGFloat($0.top) - foot, matchColors ? CGColor(colorSpace: frame.colorSpace, components: [CGFloat($0.color.r) / 255, CGFloat($0.color.g) / 255, CGFloat($0.color.b) / 255, 1])! : CGColor(gray: 1, alpha: 1)) })
                 // Bold in the middle of regular text is meant; a shade heavier is a measuring error.
                 spanWeights.append(abs(own.rawValue - font.weight.rawValue) >= 0.3 ? own : font.weight)
             }
         }
     }
 
-    private static func match(_ sample: (text: String, rect: CGRect), _ background: PixelColor, _ language: String?, _ frame: CapturedFrame) -> FontMatcher.Match {
+    /// A line under words, or through them. Its top is counted from the top of its line of text.
+    private struct Rule { var top: Int, thickness: Int, color: PixelColor, sample: CGRect, isApart: Bool }
+    private final class RuleBox {
+        let rule: Rule, below: CGFloat, color: CGColor
+        init(_ r: Rule, below b: CGFloat, _ c: CGColor) { rule = r; below = b; color = c }
+    }
+
+    private static func rule(_ style: TextStyle, _ block: ScreenTextBlock, _ frame: CapturedFrame) -> Rule? {
+        let r = style.sample.rect, height = r.height, across = Int32(frame.width * 4)
+        guard style.highlight == nil, style.sample.text.count > 1, r.width > height * 1.3, let line = block.lines.min(by: { abs($0.midY - r.midY) < abs($1.midY - r.midY) }) else { return nil }
+        let x0 = Int(r.minX) + 2, x1 = min(frame.width, Int(r.maxX) - 2), from = max(0, Int(line.minY + line.height * 0.35)), to = min(frame.height, Int(line.maxY + height * 0.75))
+        guard x1 - x0 > 8, from < to else { return nil }
+        return frame.bgra.withUnsafeBufferPointer { p in
+            func color(_ x: Int, _ y: Int) -> PixelColor { let i = (y * frame.width + x) * 4; return PixelColor((p[i], p[i + 1], p[i + 2])) }
+            func share(_ y: Int, _ c: PixelColor) -> Int { y < 0 || y >= frame.height ? 0 : Int(lt_row_share(p.baseAddress, across, Int32(y), Int32(x0), Int32(x1), c.bytes, 60)) }
+            for y in from..<to {
+                // Most of nine places show its colour.
+                let seen = (0..<9).map { color(x0 + (x1 - x0 - 1) * $0 / 8, y) }.filter { $0.distance(to: style.background) > 60 }
+                guard seen.count >= 7, let c = seen.max(by: { a, b in seen.filter { $0.distance(to: a) < 40 }.count < seen.filter { $0.distance(to: b) < 40 }.count }), share(y, c) >= 86 else { continue }
+                var end = y + 1
+                while end < frame.height, end - y < 40, share(end, c) >= 86 { end += 1 }
+                guard end - y <= max(4, Int(height * 0.2)) else { return nil }
+                // The line between two rows of a list, or under a whole tab, stays where it is.
+                let isApart = CGFloat(y) > line.maxY + height * 0.12
+                let reach = isApart ? max(4, Int(height * 0.12)) : max(4, Int(height * 0.3))
+                let left = Int(line.minX) - reach, right = Int(line.maxX) + reach
+                for row in y - 1...min(frame.height - 1, end + 1) where row > 0 {
+                    if left >= 0, color(left, row).distance(to: style.background) > 24 { return nil }
+                    if right < frame.width, color(right, row).distance(to: style.background) > 24 { return nil }
+                }
+                return Rule(top: y - Int(line.minY), thickness: end - y, color: c, sample: r, isApart: isApart)
+            }
+            return nil
+        }
+    }
+
+    private static func match(_ sample: (text: String, rect: CGRect), _ background: PixelColor, _ language: String?, _ frame: CapturedFrame, _ rule: Rule? = nil) -> FontMatcher.Match {
         // Twenty letters are as telling as a hundred, and quicker.
         let r = sample.rect.integral.intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
         guard !r.isNull, r.width >= 3, r.height >= 3 else {
@@ -214,7 +283,9 @@ final class TextPatch: @unchecked Sendable {
         }
         let w = Int(r.width), h = Int(r.height)
         let c = frame.bgra.withUnsafeBufferPointer { lt_cell($0.baseAddress, Int32(frame.width * 4), Int32(r.minX), Int32(r.minY), Int32(w), Int32(h), background.bytes, 0) }
-        let ink = frame.ink(x: Int(r.minX), y: Int(r.minY), width: w, height: h, background: PixelColor(c.bg), color: PixelColor(c.fg))
+        var ink = frame.ink(x: Int(r.minX), y: Int(r.minY), width: w, height: h, background: PixelColor(c.bg), color: PixelColor(c.fg))
+        // An underline would make the letters look bolder than they are.
+        if let rule { for y in max(0, rule.top - 1)..<max(0, rule.top - 1, min(h, rule.top + rule.thickness + 1)) { for x in 0..<w { ink[y * w + x] = 0 } } }
         return FontMatcher.match(text: sample.text, language: language, ink: ink, width: w, height: h)
     }
 
@@ -247,6 +318,7 @@ final class TextPatch: @unchecked Sendable {
 
     private static let pictureKey = NSAttributedString.Key("pocketknife.picture")
     private static let highlightKey = NSAttributedString.Key("pocketknife.highlight")
+    private static let ruleKey = NSAttributedString.Key("pocketknife.rule")
 
     private final class HighlightBox { let value: TextStyle.Highlight, color: CGColor, isTag: Bool; init(_ v: TextStyle.Highlight, _ c: CGColor, _ t: Bool) { value = v; color = c; isTag = t } }
     private final class PictureBox { let width, ascent, descent: CGFloat; init(_ w: CGFloat, _ a: CGFloat, _ d: CGFloat) { width = w; ascent = a; descent = d } }
@@ -273,7 +345,7 @@ final class TextPatch: @unchecked Sendable {
         for (index, piece) in block.pieces.enumerated() {
             switch piece.content {
             case .words(let words, var style, let spans):
-                let weights = spanWeights[weightIndex..<weightIndex + spans.count + 1].map { $0 }
+                let weights = spanWeights[weightIndex..<weightIndex + spans.count + 1].map { $0 }, lines = rules[weightIndex..<weightIndex + spans.count + 1].map { $0 }
                 weightIndex += spans.count + 1
                 let text = Self.answer(words, answers) ?? words
                 if scale == 1, padding == 1, spans.isEmpty { style = widened(style, NSAttributedString(string: text, attributes: attributes(style, text, weights[0]))) }
@@ -292,16 +364,34 @@ final class TextPatch: @unchecked Sendable {
                 }
                 lastHighlight = spans.last.map(\.style.highlight) ?? style.highlight
                 let part = NSMutableAttributedString(string: text, attributes: attributes(style, text, weights[0], isTag: true))
+                if let line = lines[0] { part.addAttribute(Self.ruleKey, value: line, range: NSRange(location: 0, length: part.length)) }
                 var taken: [NSRange] = []
                 for (i, span) in spans.enumerated() {
                     guard let range = SpanFinder.find(Self.answer(span.text, answers) ?? span.text, in: text, avoiding: taken) else { continue }
                     taken.append(range)
                     part.addAttributes(attributes(span.style, text, weights[i + 1]), range: range)
                     if span.style.highlight == nil { part.removeAttribute(Self.highlightKey, range: range) }
+                    part.removeAttribute(Self.ruleKey, range: range)
+                    if let line = lines[i + 1] { part.addAttribute(Self.ruleKey, value: line, range: range) }
+                }
+                // A space or full stop beside a word in another look goes with that word.
+                let order = taken.sorted { $0.location < $1.location }, whole = part.string as NSString
+                for (i, range) in order.enumerated() {
+                    let from = range.location + range.length, to = i + 1 < order.count ? order[i + 1].location : whole.length
+                    func adopt(_ gap: NSRange) {
+                        guard gap.length > 0, !whole.substring(with: gap).contains(where: { $0.isLetter || $0.isNumber }) else { return }
+                        part.setAttributes(part.attributes(at: range.location, effectiveRange: nil), range: gap)
+                    }
+                    adopt(NSRange(location: from, length: to - from))
+                    if i == 0 { adopt(NSRange(location: 0, length: range.location)) }
+                    for at in [range.location - 1, from] where at >= 0 && at < whole.length && whole.character(at: at) == 32 { part.removeAttribute(Self.ruleKey, range: NSRange(location: at, length: 1)) }
                 }
                 result.append(part)
             case .picture(let rect):
-                let gap = index > 0 ? min(max(piece.gap, 1), size) * scale : 0
+                // Japanese sets an emoji right after a word; a language with spaces needs one.
+                var isAfterWord = false
+                if index > 0, case .words(let words, _, _) = block.pieces[index - 1].content { isAfterWord = (Self.answer(words, answers) ?? words).last.map { !ScreenReader.isCJK($0) } ?? false }
+                let gap = index > 0 ? min(max(piece.gap, isAfterWord ? size * 0.22 : 1), size) * scale : 0
                 let line = block.lines.min { abs($0.midY - rect.midY) < abs($1.midY - rect.midY) }!
                 let lineBase = line.minY + (baseline + originalY - block.lines[0].minY)
                 let box = PictureBox(rect.width * scale + gap, (lineBase - rect.minY) * scale, max(0, rect.maxY - lineBase) * scale)
@@ -423,6 +513,14 @@ final class TextPatch: @unchecked Sendable {
                (0.96, 0, 1, true), (0.92, 0, 1, true), (0.88, 0, 1, true), (0.84, 0, 1, true), (0.8, -0.01, 1, true), (0.75, -0.01, 1, true), (0.7, -0.02, 1, true)]
         if isBoxed || highlight != nil || count == 1 && text.count < 8 { steps.append((0.62, -0.02, 0.7, true)) }
         func fitted() -> Layout {
+        // A paragraph stays as wide as it was if it can, and only then uses the space beside it.
+        if count > 1, anchor == .left {
+            let whole = room
+            room = min(whole, blockRight - inkLeft + font.size * 1.2)
+            let own = layout(1, 0, 1, false, last: false)
+            room = whole
+            if own.fits { return own }
+        }
         var best = layout(1, 0, 1, false, last: false)
         for (i, step) in steps.enumerated().dropFirst() where !best.fits { best = layout(step.scale, step.tracking, step.padding, step.isNarrow, last: i == steps.count - 1) }
         return best
@@ -498,8 +596,10 @@ final class TextPatch: @unchecked Sendable {
             c.setShouldSmoothFonts(true)
             for (line, start, base) in placed {
                 drawHighlights(line, c, start, base, best.scale, best.padding)
+                drawRules(line, c, start, base, best.scale, through: false)
                 c.textPosition = CGPoint(x: start, y: base)
                 CTLineDraw(line, c)
+                drawRules(line, c, start, base, best.scale, through: true)
                 drawPictures(line, c, start, base, best.scale)
             }
             return c.makeImage()
@@ -534,6 +634,39 @@ final class TextPatch: @unchecked Sendable {
             if let box { open = (box, from, to) }
         }
         close()
+    }
+
+    /// The line under a link, as long as the translated words, with room for a "g" or "y" as in a browser.
+    private func drawRules(_ line: CTLine, _ c: CGContext, _ start: CGFloat, _ base: CGFloat, _ scale: CGFloat, through: Bool) {
+        let end = start + CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+        var parts: [(box: RuleBox, from: CGFloat, to: CGFloat, gaps: [ClosedRange<CGFloat>])] = []
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            let info = CTRunGetAttributes(run) as NSDictionary, count = CTRunGetGlyphCount(run)
+            guard let box = info[Self.ruleKey] as? RuleBox, (box.below < 0) == through, count > 0 else { continue }
+            var at = [CGPoint](repeating: .zero, count: count), glyphs = [CGGlyph](repeating: 0, count: count), sizes = [CGRect](repeating: .zero, count: count)
+            CTRunGetPositions(run, CFRange(), &at)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            var gaps: [ClosedRange<CGFloat>] = []
+            let away = box.rule.isApart ? box.below : box.below * scale
+            if !through, !box.rule.isApart, let font = info[kCTFontAttributeName] {
+                CTFontGetBoundingRectsForGlyphs(font as! CTFont, .horizontal, glyphs, &sizes, count)
+                let thick = CGFloat(box.rule.thickness)
+                for (p, size) in zip(at, sizes) where size.minY < -away - thick * 0.5 { gaps.append(start + p.x + size.minX - thick...start + p.x + size.maxX + thick) }
+            }
+            let from = start + at[0].x, to = min(from + CGFloat(CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)), end)
+            if let last = parts.last, last.box === box, abs(last.to - from) < 2 { parts[parts.count - 1].to = to; parts[parts.count - 1].gaps += gaps } else { parts.append((box, from, to, gaps)) }
+        }
+        for part in parts {
+            let rule = part.box.rule, away = rule.isApart ? part.box.below : part.box.below * scale
+            let y = (base - away).rounded() - CGFloat(rule.thickness)
+            c.setFillColor(part.box.color)
+            var x = part.from
+            for gap in part.gaps.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                if gap.lowerBound > x { c.fill(CGRect(x: x, y: y, width: gap.lowerBound - x, height: CGFloat(rule.thickness))) }
+                x = max(x, gap.upperBound)
+            }
+            if part.to > x { c.fill(CGRect(x: x, y: y, width: part.to - x, height: CGFloat(rule.thickness))) }
+        }
     }
 
     private func drawPictures(_ line: CTLine, _ c: CGContext, _ start: CGFloat, _ base: CGFloat, _ scale: CGFloat) {
