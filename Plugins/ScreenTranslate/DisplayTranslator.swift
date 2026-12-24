@@ -62,6 +62,8 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
     /// The first part of a page full of new text was read: next comes all of the rest.
     private var hasBegun = false
     private var isPresenting = false, needsPresent = false, isCancelled = false
+    /// A web page is translating itself: what is read now would be gone in a moment.
+    private var waitsUntil: DispatchTime?
 
     init(options: Options, colorSpace: CGColorSpace, resolve: @escaping Resolver) {
         self.options = options
@@ -96,6 +98,15 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
             self.last = nil
         }
         Task { try? await old?.stopCapture() }
+    }
+
+    /// Leaves the screen alone while a page translates its own text, but never for long.
+    func setWaiting(_ on: Bool) {
+        queue.async {
+            guard on != (self.waitsUntil != nil) else { return }
+            self.waitsUntil = on ? .now() + 2.5 : nil
+            if on { self.queue.asyncAfter(deadline: .now() + 2.6) { self.read() } } else { self.read() }
+        }
     }
 
     /// Ask again for texts that were left alone (a language was just downloaded).
@@ -234,6 +245,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
 
     private func read() {
         guard let frame = last, !isCancelled, !(options.readsOnce && hasRead) else { return }
+        if let waitsUntil, .now() < waitsUntil { return }
         if isReading { needsRead = true; return }
         needsRead = false
         guard let (area, rows, hasMore, newCells) = nextArea(frame) else {

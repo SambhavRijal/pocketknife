@@ -32,6 +32,8 @@ final class ScreenTranslateSettings {
     var liveInterval: Double { didSet { save(liveInterval, "lookInterval") } }
     /// Draw the translation in the colours of the text it covers, instead of a dark label.
     var matchColors: Bool { didSet { save(matchColors, "matchColors"); ScreenTranslator.shared.restart() } }
+    /// Replace the text of a web page itself, instead of drawing over it.
+    var translatesPages: Bool { didSet { save(translatesPages, "translatesPages"); ScreenTranslator.shared.restart() } }
     var showInMenuBar: Bool {
         didSet {
             save(showInMenuBar, "showInMenuBar")
@@ -47,6 +49,7 @@ final class ScreenTranslateSettings {
         let interval = d.double(forKey: "screenTranslate.lookInterval")
         liveInterval = interval > 0 ? interval : 0.3
         matchColors = d.object(forKey: "screenTranslate.matchColors") as? Bool ?? true
+        translatesPages = d.object(forKey: "screenTranslate.translatesPages") as? Bool ?? true
         showInMenuBar = d.object(forKey: "screenTranslate.showInMenuBar") as? Bool ?? true
     }
 

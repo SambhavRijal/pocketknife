@@ -28,14 +28,15 @@ final class TranslationDesk {
         if cache.count > 20_000 { cache.removeAll() }
     }
 
-    func translate(_ texts: [String], from source: String, to target: String, deliver: @escaping Delivery) {
+    func translate(_ texts: [String], from source: String, to target: String, isInOrder: Bool = false, deliver: @escaping Delivery) {
         var known: [String: String?] = [:], new: [String] = []
         for text in texts {
             if let answer = CommonLabels.answer(text, from: source, to: target) { known.updateValue(answer, forKey: text) } else if let answer = cache[key(source, target, text)] { known.updateValue(clean(answer, text), forKey: text) } else { new.append(text) }
         }
         if !known.isEmpty { deliver(known) }
         guard !new.isEmpty else { return }
-        jobs.append(Job(source: source, target: target, texts: new, deliver: deliver))
+        // A page sends a few at a time in the right order already, so its first are not to wait for its last.
+        jobs.insert(Job(source: source, target: target, texts: new, deliver: deliver), at: isInOrder ? 0 : jobs.count)
         run()
     }
 

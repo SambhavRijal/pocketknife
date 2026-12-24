@@ -37,6 +37,10 @@ final class ScreenTranslator {
     @ObservationIgnored private var warnedAbout: Set<String> = []
     @ObservationIgnored private var suggested: Set<String> = []
 
+    @ObservationIgnored private var pages: Any?
+    @ObservationIgnored private var pageLanguages: Set<String> = []
+    @ObservationIgnored private var isPageBusy = false
+
     private let settings = ScreenTranslateSettings.shared
 
     private init() {}
@@ -70,6 +74,7 @@ final class ScreenTranslator {
         installPeekMonitors()
         showPill()
 
+        if live, settings.translatesPages { startPages() }
         starting = Task { [weak self] in
             await self?.startDisplays(live: live)
         }
@@ -105,7 +110,13 @@ final class ScreenTranslator {
         pillTimer?.cancel()
         pillTimer = nil
         removeMonitors()
-        if #available(macOS 15.0, *) { TranslationDesk.shared.cancelAll() }
+        if #available(macOS 15.0, *) {
+            (pages as? PageTranslator)?.stop()
+            TranslationDesk.shared.cancelAll()
+        }
+        pages = nil
+        pageLanguages = []
+        isPageBusy = false
         for display in displays.values { display.stop() }
         displays.removeAll()
         statuses.removeAll()
@@ -116,6 +127,48 @@ final class ScreenTranslator {
         pill?.close()
         pill = nil
         TranslateMenuBarItem.shared.refresh()
+    }
+
+    // MARK: Web pages
+
+    /// In a browser the page's own text is translated. The overlay does the rest: pictures, video,
+    /// other apps, and browsers that don't allow it.
+    @available(macOS 15.0, *)
+    private func startPages() {
+        let target = settings.targetLanguage
+        let pages = PageTranslator(source: settings.sourceLanguage, target: target) { [weak self] items, language, answer in
+            Task {
+                guard let self, await self.isInstalled(language, target) else {
+                    self?.warn(about: [language])
+                    for item in items { answer(item.id, nil) }
+                    return
+                }
+                guard self.isActive else { return }
+                PageText.shared.translate(items, from: language, to: target, answer: answer)
+            }
+        }
+        pages.isBusyChanged = { [weak self] busy in
+            guard let self, busy != self.isPageBusy else { return }
+            self.isPageBusy = busy
+            for display in self.displays.values { display.setWaiting(busy) }
+        }
+        pages.found = { [weak self] language in
+            guard let self, self.pageLanguages.insert(language).inserted else { return }
+            self.sourceNames = self.pageLanguages.union(self.statuses.values.flatMap(\.languages)).map { ScreenTranslateSettings.name(of: $0) }.sorted()
+        }
+        pages.failed = { [weak self] browser, failure in self?.explain(browser, failure) }
+        self.pages = pages
+        pages.start()
+    }
+
+    /// The overlay takes over, so this is said once for each browser and never again.
+    private func explain(_ browser: BrowserLink.Browser, _ failure: BrowserLink.Failure) {
+        let key = "screenTranslate.explained.\(browser.id).\(failure)"
+        guard isActive, !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        Toast.shared.show("\(browser.name) can look even better",
+                          message: failure == .scriptsOff ? "Turn on \(browser.menu) in \(browser.name), and pages are translated in their own text." : "Allow Pocketknife to control \(browser.name) in System Settings ▸ Privacy & Security ▸ Automation, and pages are translated in their own text.",
+                          symbol: "safari", duration: 8)
     }
 
     // MARK: Displays
@@ -182,6 +235,7 @@ final class ScreenTranslator {
                     }
                 }
                 displays[id] = translator
+                if isPageBusy { translator.setWaiting(true) }
                 try await translator.start(display: display, size: screen.frame.size, scale: screen.backingScaleFactor, excluding: excluded)
                 guard isActive, !Task.isCancelled else { translator.stop(); return }
             }
@@ -203,7 +257,7 @@ final class ScreenTranslator {
         guard isActive, displays[id] != nil else { return }
         statuses[id] = status
         translatedCount = statuses.values.map(\.translated).reduce(0, +)
-        sourceNames = Set(statuses.values.flatMap(\.languages)).map { ScreenTranslateSettings.name(of: $0) }.sorted()
+        sourceNames = pageLanguages.union(statuses.values.flatMap(\.languages)).map { ScreenTranslateSettings.name(of: $0) }.sorted()
         guard statuses.count == displays.count else { return }
         isWorking = false
         if translatedCount > 0 || isLive {
@@ -336,6 +390,7 @@ final class ScreenTranslator {
         guard isActive, peeking != isPeeking else { return }
         isPeeking = peeking
         for overlay in overlays.values { overlay.setPeeking(peeking) }
+        if #available(macOS 15.0, *) { (pages as? PageTranslator)?.setPeeking(peeking) }
         if peeking {
             pillTimer?.cancel()
             pill?.setShown(true)

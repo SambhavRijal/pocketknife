@@ -80,6 +80,14 @@ struct ScreenTranslateSettingsView: View {
                 Text(settings.mode.detail)
             }
 
+            Section {
+                Toggle("Translate the page itself in browsers", isOn: $settings.translatesPages)
+            } header: {
+                Text("Browsers")
+            } footer: {
+                Text("In Live mode, a website's own text is replaced, so it keeps its fonts, badges and layout, and changes back when you stop. Needs two things, once for each browser: allow Pocketknife to control it when macOS asks, and turn on View ▸ Developer ▸ Allow JavaScript from Apple Events in its menu (in Safari: Settings ▸ Developer). That switch lets any app you allow to control the browser run scripts in its pages. Pages are translated on this Mac; nothing you type is read or changed. Without it, translations are drawn over the page.")
+            }
+
             if #available(macOS 15.0, *) {
                 LanguagePacksSection(target: settings.targetLanguage)
             } else {
@@ -90,7 +98,7 @@ struct ScreenTranslateSettingsView: View {
             }
 
             Section {
-                Label("Everything happens on your Mac: the screen is read with Live Text and translated with Apple's offline translation. Nothing is uploaded or saved.", systemImage: "lock.shield")
+                Label("Everything happens on your Mac: the screen and web pages are read here and translated with Apple's offline translation. Nothing is uploaded or saved.", systemImage: "lock.shield")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
