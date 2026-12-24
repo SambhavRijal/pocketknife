@@ -29,10 +29,10 @@ struct CalendarPanel: View {
 
     private func columns(now: Date) -> some View {
         let columns = IslandTheme.isNarrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: IslandTheme.spaceM))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: IslandTheme.spaceL))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
         return columns {
             CalendarDateColumn(now: now, events: todayEvents(now), showsMonth: $showsMonth)
-                .frame(width: IslandTheme.isNarrow ? nil : 100, alignment: .leading)
+                .frame(width: IslandTheme.isNarrow ? nil : 110, alignment: .leading)
             Group {
                 if showsMonth {
                     MonthGrid(today: now)
@@ -163,7 +163,7 @@ private struct CalendarAgenda: View {
         if shown.isEmpty {
             nothingPlanned
         } else {
-            FittedScroll(maxHeight: 250) {
+            FittedScroll(maxHeight: 300) {
                 VStack(alignment: .leading, spacing: IslandTheme.spaceM) {
                     if !shown.contains(where: { isToday($0.date) }) {
                         nothingToday
@@ -260,7 +260,7 @@ private struct CalendarAllDayRow: View {
                 .foregroundStyle(IslandTheme.ink)
                 .lineLimit(1)
                 .padding(.horizontal, IslandTheme.spaceM)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                 .background(Capsule().fill(event.color.opacity(0.22)))
                 .contentShape(Capsule())
         }
@@ -292,7 +292,7 @@ private struct CalendarEventRow: View {
                 CalendarJoinButton(event: event, link: link, isNear: isNear)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 12)
         .frame(minHeight: IslandTheme.rowHeight)
         .islandCard(fill)
         .onHover { hovering = $0 }

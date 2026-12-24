@@ -5,7 +5,7 @@ struct WatchPanel: View {
     private var source: WatchSource { .shared }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: IslandTheme.sectionSpacing) {
             if source.watchers.isEmpty {
                 HStack(spacing: 12) {
                     IslandRowIcon(symbol: "eye.fill", tint: .orange)
@@ -19,7 +19,7 @@ struct WatchPanel: View {
                     }
                 }
             } else {
-                FittedScroll(maxHeight: 200) {
+                FittedScroll(maxHeight: 250) {
                     VStack(spacing: 8) {
                         ForEach(source.watchers) { watcher in
                             WatcherRow(watcher: watcher).transition(IslandTheme.itemTransition)
@@ -99,7 +99,7 @@ private struct WatcherRow: View {
                 IslandIconButton(symbol: "xmark", size: 10, help: "Stop watching") { WatchSource.shared.remove(watcher.id) }
             }
         }
-        .padding(8)
+        .padding(12)
         .islandCard()
         .animation(IslandTheme.shift, value: watcher.mode)
         .islandTyping(watcher.mode == .text)

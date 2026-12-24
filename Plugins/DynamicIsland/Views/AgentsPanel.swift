@@ -11,7 +11,7 @@ struct AgentsPanel: View {
         let asks = AskSource.shared.pending
         let showsAsk = AskStack.isNeeded(answered)
 
-        VStack(alignment: .leading, spacing: IslandTheme.spaceM) {
+        VStack(alignment: .leading, spacing: IslandTheme.spaceL) {
             if showsAsk {
                 // The question takes the summary's place, and a long one the sessions' too.
                 AskStack(answered: $answered, isLong: $askIsLong)
@@ -261,7 +261,7 @@ private struct AgentSessionRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             IslandRowIcon(symbol: session.tool.symbol, tint: session.tool.color)
             VStack(alignment: .leading, spacing: 1) {
                 Text(session.project)
@@ -278,13 +278,11 @@ private struct AgentSessionRow: View {
                 Text(tokens)
                     .font(IslandTheme.font(.detail).monospacedDigit())
                     .foregroundStyle(IslandTheme.inkSoft)
-                    .padding(.trailing, 6)
                     .opacity(hovering && session.cwd != nil ? 0 : 1)
                 folderButton
             }
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 6)
+        .padding(.horizontal, 12)
         .frame(minHeight: IslandTheme.rowHeight)
         .islandCard(hovering ? IslandTheme.surfaceHover : IslandTheme.surface)
         .onHover { hovering = $0 }

@@ -487,7 +487,7 @@ struct IslandConfig: Codable, Equatable {
     /// Kept only so older saved settings still decode; `openWidth` is what's used.
     var expandedWidth: ExpandedWidth = .medium
     /// Width of the open island, in points.
-    var openWidth: Double = 370
+    var openWidth: Double = 460
     /// Minimum height of the open island; 0 = fit the content.
     var openMinHeight: Double = 0
     /// Size of the floating pill and its bubbles (1 = default).

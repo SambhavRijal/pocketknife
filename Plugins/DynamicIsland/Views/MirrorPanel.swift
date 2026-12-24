@@ -20,7 +20,7 @@ struct MirrorPanel: View {
 
     private var mirror: some View {
         CameraPreview()
-            .frame(height: 190)
+            .frame(height: 236)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
             .overlay(alignment: .bottomLeading) {

@@ -27,7 +27,7 @@ struct ClaudePanel: View {
     // MARK: - Conversation
 
     private var conversation: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: IslandTheme.sectionSpacing) {
             if chat.messages.isEmpty {
                 suggestions
             } else {
@@ -65,7 +65,7 @@ struct ClaudePanel: View {
                         .foregroundStyle(IslandTheme.inkSoft)
                 }
             }
-            IslandWrap(spacing: 6) {
+            IslandWrap(spacing: 8) {
                 IslandChip(title: chat.isCapturingScreen ? "Looking…" : "Look at my screen", symbol: "eye", prominent: true) {
                     chat.lookAtScreen()
                 }
@@ -90,8 +90,8 @@ struct ClaudePanel: View {
 
     private var transcript: some View {
         ScrollViewReader { proxy in
-            FittedScroll(maxHeight: 210) {
-                VStack(alignment: .leading, spacing: 10) {
+            FittedScroll(maxHeight: 260) {
+                VStack(alignment: .leading, spacing: 14) {
                     ForEach(chat.messages) { message in
                         bubble(message).id(message.id).transition(IslandTheme.itemTransition)
                     }

@@ -102,7 +102,7 @@ final class IslandDisplayModel {
 @MainActor
 final class IslandWindowController {
     /// The panel's size: room for the widest open island, its bubbles and its shadow.
-    static let panelSize = CGSize(width: 760, height: 520)
+    static let panelSize = CGSize(width: 760, height: 640)
 
     let model: IslandDisplayModel
     private let panel = IslandPanel()

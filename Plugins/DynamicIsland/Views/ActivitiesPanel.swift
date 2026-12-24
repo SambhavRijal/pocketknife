@@ -18,7 +18,7 @@ struct ActivitiesPanel: View {
                                      symbol: "moon.zzz.fill", action: startTimer)
                 }
             } else if !(showsAsk && askIsLong) {
-                FittedScroll(maxHeight: showsAsk ? 108 : IslandTheme.panelMaxHeight) {
+                FittedScroll(maxHeight: showsAsk ? 108 : IslandTheme.panelMaxHeight + 20) {
                     VStack(spacing: IslandTheme.rowSpacing) {
                         ForEach(items) { ActivityCard(activity: $0).transition(IslandTheme.itemTransition) }
                     }
@@ -44,7 +44,7 @@ struct ActivityCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: IslandTheme.spaceS) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 GlyphView(glyph: activity.leading)
                     .frame(width: IslandTheme.rowIcon, height: IslandTheme.rowIcon)
                     .background(Circle().fill(IslandTheme.surface))
@@ -60,7 +60,7 @@ struct ActivityCard: View {
             // Buttons get their own line, so the title is never squeezed.
             if !activity.actions.isEmpty { actions }
         }
-        .padding(8)
+        .padding(12)
         .frame(minHeight: IslandTheme.rowHeight)
         .islandCard()
     }
@@ -97,6 +97,6 @@ struct ActivityCard: View {
                 }
             }
         }
-        .padding(.leading, IslandTheme.rowIcon + 10)
+        .padding(.leading, IslandTheme.rowIcon + 12)
     }
 }

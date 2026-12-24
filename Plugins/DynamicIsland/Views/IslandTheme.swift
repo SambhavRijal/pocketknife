@@ -14,7 +14,7 @@ enum IslandTheme {
         var size: CGFloat {
             switch self {
             case .display: 20
-            case .title: 13
+            case .title: 14
             case .body: 12
             case .label: 11.5
             case .detail, .code: 11
@@ -86,7 +86,7 @@ enum IslandTheme {
     /// Little room for the text size: things go under each other instead of side by side.
     static var isNarrow: Bool {
         let config = IslandSettings.shared.config
-        return config.openWidth / max(1, config.textScale) < 330
+        return config.openWidth / max(1, config.textScale) < 350
     }
 
     // MARK: - Colour
@@ -136,18 +136,20 @@ enum IslandTheme {
     nonisolated static let spaceS: CGFloat = 8
     nonisolated static let spaceM: CGFloat = 12
     nonisolated static let spaceL: CGFloat = 16
-    nonisolated static let bodyPadding: CGFloat = 14
-    nonisolated static let shellBottomRadius: CGFloat = 24
+    /// Between the tabs and the panel, and between the parts of a panel.
+    nonisolated static let sectionSpacing: CGFloat = 14
+    nonisolated static let bodyPadding: CGFloat = 20
+    nonisolated static let shellBottomRadius: CGFloat = 28
     nonisolated static let shellTopRadius: CGFloat = 22
     nonisolated static let neckJoint: CGFloat = 10
-    nonisolated static let cardRadius: CGFloat = 12
-    nonisolated static let innerRadius: CGFloat = 8
-    nonisolated static let rowHeight: CGFloat = 40
-    nonisolated static let rowSpacing: CGFloat = 6
-    nonisolated static let tabRowHeight: CGFloat = 30
+    nonisolated static let cardRadius: CGFloat = 14
+    nonisolated static let innerRadius: CGFloat = 10
+    nonisolated static let rowHeight: CGFloat = 48
+    nonisolated static let rowSpacing: CGFloat = 8
+    nonisolated static let tabRowHeight: CGFloat = 32
     /// A symbol in a circle at the start of a row or card.
-    nonisolated static let rowIcon: CGFloat = 24
+    nonisolated static let rowIcon: CGFloat = 28
     /// The smallest button.
-    nonisolated static let button: CGFloat = 24
-    nonisolated static let panelMaxHeight: CGFloat = 280
+    nonisolated static let button: CGFloat = 26
+    nonisolated static let panelMaxHeight: CGFloat = 330
 }

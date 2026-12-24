@@ -6,9 +6,10 @@ struct TimersPanel: View {
     private var options: TimerOptions { IslandSettings.shared.config.timer }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: IslandTheme.sectionSpacing) {
             if !source.timers.isEmpty {
-                FittedScroll(maxHeight: 170) {
+                // Two timers and the top of the third, whatever the text size.
+                FittedScroll(maxHeight: 210 + 90 * (IslandTheme.textScale - 1)) {
                     VStack(spacing: IslandTheme.rowSpacing) {
                         ForEach(source.timers) { TimerCard(timer: $0).transition(IslandTheme.itemTransition) }
                     }
@@ -16,7 +17,7 @@ struct TimersPanel: View {
             }
 
             // The two modes get real tiles, so their names have room and never wrap.
-            let tiles = IslandTheme.isNarrow ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+            let tiles = IslandTheme.isNarrow ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
             tiles {
                 TimerModeTile(title: "Pomodoro", detail: "\(Int(options.pomodoroWork)) min focus",
                               symbol: "leaf.fill", tint: .red) { source.startPomodoro() }
@@ -25,9 +26,9 @@ struct TimersPanel: View {
             }
 
             // As many lines as they need, so none is cut off at the edge.
-            IslandWrap(spacing: 5) {
+            IslandWrap(spacing: 8) {
                 ForEach(options.presets, id: \.self) { minutes in
-                    IslandChip(title: "\(minutes) min", padding: 8) {
+                    IslandChip(title: "\(minutes) min", padding: 9.5) {
                         source.startCountdown(minutes: Double(minutes))
                     }
                 }
@@ -43,12 +44,12 @@ struct TimerCard: View {
     private var source: TimerSource { .shared }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: IslandTheme.isNarrow ? 9 : 14) {
                 Image(systemName: timer.symbol)
                     .font(IslandTheme.icon(13))
                     .foregroundStyle(timer.color)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 34, height: 34)
                     .background(Circle().fill(timer.color.opacity(0.18)))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(timer.isPaused ? "\(timer.label) · Paused" : timer.label)
@@ -61,7 +62,7 @@ struct TimerCard: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
                 if timer.mode != .stopwatch {
                     roundButton(timer.isPaused ? "play.fill" : "pause.fill", tint: timer.color,
                                 help: timer.isPaused ? "Resume" : "Pause") {
@@ -74,7 +75,7 @@ struct TimerCard: View {
                 progress
             }
         }
-        .padding(10)
+        .padding(14)
         .islandCard()
         .animation(IslandTheme.swap, value: timer.isPaused)
     }
@@ -116,7 +117,7 @@ struct TimerCard: View {
                 .font(IslandTheme.icon(11))
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 26, height: 26)
+                .frame(width: 30, height: 30)
                 .background(Circle().fill(tint.opacity(0.18)))
                 .contentShape(Circle())
         }
@@ -154,7 +155,7 @@ struct TimerModeTile: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(8)
+            .padding(12)
             .frame(maxWidth: .infinity)
             .islandCard(hovering ? IslandTheme.surfaceHover : IslandTheme.surface)
             .contentShape(RoundedRectangle(cornerRadius: IslandTheme.cardRadius, style: .continuous))

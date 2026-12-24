@@ -14,7 +14,7 @@ struct IslandExpandedView: View {
         let panels = center.availablePanels
         let selected = center.currentPanel(in: panels)
 
-        VStack(alignment: .leading, spacing: IslandTheme.spaceS) {
+        VStack(alignment: .leading, spacing: IslandTheme.sectionSpacing) {
             IslandTabRow(panels: panels, selected: selected, showsMore: $showsMore)
                 .frame(height: IslandTheme.tabRowHeight)
             // The buttons you were reaching for when it opened stay in reach.
@@ -32,7 +32,7 @@ struct IslandExpandedView: View {
                     .transition(IslandTheme.swapTransition)
             }
         }
-        .padding(.top, topInset + 6)
+        .padding(.top, topInset + 10)
         .padding(.horizontal, IslandTheme.bodyPadding)
         .padding(.bottom, IslandTheme.bodyPadding)
         .foregroundStyle(IslandTheme.ink)

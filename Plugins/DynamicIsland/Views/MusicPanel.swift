@@ -12,7 +12,7 @@ struct MusicPanel: View {
     /// Too little room beside the record for the buttons: they go under it instead.
     private var isNarrow: Bool {
         let config = IslandSettings.shared.config
-        return config.openWidth / max(1, config.textScale) < 340
+        return config.openWidth / max(1, config.textScale) < (options.skipButtons ? 440 : 380)
     }
 
     var body: some View {
@@ -28,9 +28,9 @@ struct MusicPanel: View {
     private func player(_ track: NowPlayingTrack) -> some View {
         let tint = IslandTheme.legible(track.tint)
         if isNarrow {
-            VStack(spacing: IslandTheme.spaceS) {
-                HStack(spacing: IslandTheme.spaceM) {
-                    picture(track, side: 60)
+            VStack(spacing: IslandTheme.spaceM) {
+                HStack(spacing: IslandTheme.spaceL) {
+                    picture(track, side: 72)
                     MusicWords(track: track, tint: tint)
                 }
                 MusicPosition(track: track, tint: tint, target: $target)
@@ -38,9 +38,9 @@ struct MusicPanel: View {
             }
             .padding(.vertical, IslandTheme.spaceXS)
         } else {
-            HStack(spacing: 14) {
-                picture(track, side: 100)
-                VStack(spacing: 8) {
+            HStack(spacing: 20) {
+                picture(track, side: 128)
+                VStack(spacing: 12) {
                     MusicWords(track: track, tint: tint)
                     MusicPosition(track: track, tint: tint, target: $target)
                     MusicControls(track: track, tint: tint)
@@ -260,7 +260,7 @@ private struct MusicWords: View {
     private var options: NowPlayingOptions { IslandSettings.shared.config.nowPlaying }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(track.title.isEmpty ? "Untitled" : track.title)
                 .font(IslandTheme.font(.title))
                 .foregroundStyle(IslandTheme.ink)
@@ -312,14 +312,14 @@ private struct MusicControls: View {
         HStack(spacing: 0) {
             player.frame(width: IslandTheme.button, height: IslandTheme.button)
             Spacer(minLength: 0)
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 if options.skipButtons {
                     IslandIconButton(symbol: "gobackward.15", size: 12, help: "Back 15 seconds", box: 28) { source.skip(by: -15) }
                 }
-                IslandIconButton(symbol: "backward.fill", size: 13, help: "Previous", box: 28) { source.previous() }
-                IslandIconButton(symbol: track.isPlaying ? "pause.fill" : "play.fill", size: 14,
-                                 help: track.isPlaying ? "Pause" : "Play", box: 34, tint: .black, fill: tint) { source.playPause() }
-                IslandIconButton(symbol: "forward.fill", size: 13, help: "Next", box: 28) { source.next() }
+                IslandIconButton(symbol: "backward.fill", size: 14, help: "Previous", box: 30) { source.previous() }
+                IslandIconButton(symbol: track.isPlaying ? "pause.fill" : "play.fill", size: 15,
+                                 help: track.isPlaying ? "Pause" : "Play", box: 38, tint: .black, fill: tint) { source.playPause() }
+                IslandIconButton(symbol: "forward.fill", size: 14, help: "Next", box: 30) { source.next() }
                 if options.skipButtons {
                     IslandIconButton(symbol: "goforward.15", size: 12, help: "Forward 15 seconds", box: 28) { source.skip(by: 15) }
                 }

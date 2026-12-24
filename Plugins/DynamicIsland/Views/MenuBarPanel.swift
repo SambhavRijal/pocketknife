@@ -180,7 +180,7 @@ private struct MenuExtraList: View {
     var body: some View {
         let hidden = extras.filter(\.isHidden)
         let visible = extras.filter { !$0.isHidden }
-        FittedScroll(maxHeight: 260) {
+        FittedScroll(maxHeight: 310) {
             VStack(alignment: .leading, spacing: IslandTheme.spaceM) {
                 if hidden.isEmpty {
                     heading("Nothing is hidden right now")

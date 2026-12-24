@@ -16,6 +16,9 @@ final class IslandSettings {
     /// Set once saved widths have been replaced by the width of the smaller design.
     private static let sizeKey = "island.migratedV3"
 
+    /// Set once the too narrow width of 1.0.7 has been replaced.
+    private static let roomKey = "island.migratedV4"
+
     var config: IslandConfig {
         didSet {
             guard config != oldValue else { return }
@@ -44,11 +47,17 @@ final class IslandSettings {
                 migrated.openWidth = IslandConfig().openWidth
                 UserDefaults.standard.set(true, forKey: Self.sizeKey)
             }
+            if !UserDefaults.standard.bool(forKey: Self.roomKey) {
+                // Only the old standard width: one picked in Settings stays.
+                if migrated.openWidth == 370 { migrated.openWidth = IslandConfig().openWidth }
+                UserDefaults.standard.set(true, forKey: Self.roomKey)
+            }
             config = migrated
             if migrated != saved { save() }
         } else {
             UserDefaults.standard.set(true, forKey: Self.migrationKey)
             UserDefaults.standard.set(true, forKey: Self.sizeKey)
+            UserDefaults.standard.set(true, forKey: Self.roomKey)
             config = .preset(.minimal)
         }
     }

@@ -18,7 +18,7 @@ struct IslandChip: View {
     let title: String
     var symbol: String?
     var prominent = false
-    var padding: CGFloat = 10
+    var padding: CGFloat = 12
     let action: @MainActor () -> Void
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
@@ -114,7 +114,7 @@ extension View {
     func islandField() -> some View {
         padding(.horizontal, IslandTheme.spaceM)
             .padding(.vertical, 6)
-            .frame(minHeight: 28)
+            .frame(minHeight: 32)
             .islandCard(IslandTheme.surfaceHover, radius: 14)
     }
 }

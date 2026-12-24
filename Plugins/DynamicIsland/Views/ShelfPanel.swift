@@ -14,21 +14,22 @@ struct ShelfPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: IslandTheme.sectionSpacing) {
             if store.isDraggingFiles {
                 DropZone(hasItems: !store.items.isEmpty).transition(IslandTheme.swapTransition)
             } else if store.items.isEmpty {
                 IslandEmptyState(title: "Nothing on the shelf", detail: emptyDetail, symbol: "tray.and.arrow.down.fill")
                     .transition(IslandTheme.swapTransition)
             } else {
-                FittedScroll(maxHeight: 190) {
-                    IslandWrap(spacing: 8) {
+                FittedScroll(maxHeight: 224) {
+                    // Tiles share the whole row, so there is no empty strip at its end.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
                         ForEach(store.items) { item in
                             ShelfItemView(item: item).transition(IslandTheme.itemTransition)
                         }
                     }
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if options.airDrop {
                         IslandChip(title: "AirDrop", symbol: "square.and.arrow.up") { store.airDrop(store.items) }
                     }
@@ -58,7 +59,7 @@ struct DropZone: View {
                           style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color.accentColor.opacity(pulse ? 0.16 : 0.08)))
-            .frame(height: 84)
+            .frame(height: 110)
             .overlay(
                 VStack(spacing: 6) {
                     Image(systemName: "tray.and.arrow.down.fill")
@@ -84,18 +85,18 @@ struct ShelfItemView: View {
     @State private var hovering = false
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: item.url.path))
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 42, height: 42)
+                .frame(width: 48, height: 48)
             Text(item.url.lastPathComponent)
                 .font(IslandTheme.font(.caption))
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(width: 62)
+                .frame(maxWidth: .infinity)
         }
-        .padding(5)
+        .padding(8)
         .islandCard(hovering ? IslandTheme.surfaceHover : IslandTheme.surface, radius: IslandTheme.innerRadius)
         .overlay(alignment: .topTrailing) {
             if hovering {
@@ -121,7 +122,7 @@ struct ShelfItemView: View {
             Button("Remove from Shelf") { ShelfStore.shared.remove(item) }
         }
         .task(id: item.url) {
-            let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: 42, height: 42),
+            let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: 48, height: 48),
                                                        scale: NSScreen.main?.backingScaleFactor ?? 2,
                                                        representationTypes: .thumbnail)
             if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {

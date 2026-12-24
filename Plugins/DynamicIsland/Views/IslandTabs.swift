@@ -94,7 +94,7 @@ struct IslandTabRow: View {
         let names = panels.map(\.shortTitle) + ["More"]
         let widestName = names.map { IslandTheme.width(of: $0, .label) }.max() ?? 60
         // Icon, gap and padding around the name, and a little for rounding.
-        let named = widestName + 14 + 5 + 20 + 4
+        let named = widestName + 14 + 5 + 24 + 4
         let free = width - named - Self.gearWidth - Self.spacing * 2
         return min(6, max(2, 1 + Int(free / (Self.iconWidth + Self.spacing))))
     }
@@ -114,7 +114,7 @@ private struct IslandTab: View {
     var body: some View {
         Button(action: action) {
             label
-                .frame(height: 25)
+                .frame(height: 28)
                 .background {
                     // One capsule that slides between tabs instead of blinking.
                     if isSelected {
@@ -153,7 +153,7 @@ private struct IslandTab: View {
                     .fixedSize()
             }
         }
-        .padding(.horizontal, isSelected ? 10 : 0)
+        .padding(.horizontal, isSelected ? 12 : 0)
         .frame(minWidth: 30)
     }
 }
@@ -166,8 +166,8 @@ struct IslandMoreGrid: View {
 
     var body: some View {
         FittedScroll(maxHeight: IslandTheme.panelMaxHeight) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: IslandTheme.spaceS), count: IslandTheme.isNarrow ? 2 : 3),
-                      spacing: IslandTheme.spaceS) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: IslandTheme.isNarrow ? 2 : 3),
+                      spacing: 10) {
                 ForEach(panels) { panel in
                     IslandMoreTile(panel: panel, isSelected: panel == selected) { choose(panel) }
                 }
@@ -196,7 +196,7 @@ private struct IslandMoreTile: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, IslandTheme.spaceM)
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .islandCard(isSelected || hovering ? IslandTheme.surfaceHover : IslandTheme.surface)
             .contentShape(RoundedRectangle(cornerRadius: IslandTheme.cardRadius, style: .continuous))
         }
