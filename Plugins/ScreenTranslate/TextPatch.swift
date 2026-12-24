@@ -52,7 +52,34 @@ final class TextPatch: @unchecked Sendable {
     /// Another text of the same line follows it.
     private let isBeside: Bool
 
+    /// A coloured picture or card with text on it can look like a tag that is cut off above or below.
+    /// A tag gets wider with its words; this doesn't, so its colour is simply what is behind them.
+    private static func withoutCard(_ block: ScreenTextBlock, _ frame: CapturedFrame) -> ScreenTextBlock {
+        guard block.lines.count == 1 else { return block }
+        var ground: PixelColor?
+        for piece in block.pieces {
+            guard case .words(_, let style, let spans) = piece.content, let h = style.highlight?.rect, spans.allSatisfy({ $0.style.background.distance(to: style.background) <= 20 }) else { return block }
+            let reach = Int(block.lineHeight), sides = [Int(h.minX) + 3, Int(h.maxX) - 4]
+            func color(_ x: Int, _ y: Int) -> PixelColor { let i = (y * frame.width + x) * 4; return PixelColor((frame.bgra[i], frame.bgra[i + 1], frame.bgra[i + 2])) }
+            guard sides.allSatisfy({ $0 >= 0 && $0 < frame.width }), [Int(h.maxY)..<Int(h.maxY) + reach, Int(h.minY) - reach..<Int(h.minY)].contains(where: { rows in
+                rows.lowerBound >= 0 && rows.upperBound < frame.height && rows.allSatisfy { y in sides.allSatisfy { color($0, y).distance(to: style.background) <= 30 } }
+            }) else { return block }
+            ground = style.background
+        }
+        guard let ground else { return block }
+        var block = block
+        block.background = ground
+        block.pieces = block.pieces.map { piece in
+            guard case .words(let text, var style, var spans) = piece.content else { return piece }
+            style.highlight = nil
+            for i in spans.indices { spans[i].style.highlight = nil }
+            return TextPiece(content: .words(text, style: style, spans: spans), gap: piece.gap)
+        }
+        return block
+    }
+
     init?(block: ScreenTextBlock, frame: CapturedFrame, matchColors: Bool) {
+        let block = Self.withoutCard(block, frame)
         let screen = CGRect(x: 0, y: 0, width: frame.width, height: frame.height).intersection(block.limits).integral
         // A highlight reaches further than its letters.
         let highlights = block.pieces.flatMap { piece -> [CGRect] in
@@ -153,21 +180,10 @@ final class TextPatch: @unchecked Sendable {
         } else {
             anchor = .left
         }
-        // A tag can get wider, a picture with text on it can't.
-        let isCard = highlights.contains { h in
-            // Its colour goes on along the side, above or below.
-            let at = Int(h.minX) + 3, reach = Int(block.lineHeight)
-            func color(_ y: Int) -> PixelColor { let i = (y * frame.width + at) * 4; return PixelColor((frame.bgra[i], frame.bgra[i + 1], frame.bgra[i + 2])) }
-            guard at > 0, at < frame.width, Int(h.midY) > 0, Int(h.midY) < frame.height else { return false }
-            let own = color(Int(h.midY))
-            return [Int(h.maxY)..<Int(h.maxY) + reach, Int(h.minY) - reach..<Int(h.minY)].contains { rows in
-                rows.lowerBound >= 0 && rows.upperBound < frame.height && rows.allSatisfy { color($0).distance(to: own) <= 30 }
-            }
-        }
         let share: Int = isInside ? 74 : 45
         let growLeft = anchor == .left ? 0 : Int(left) * (anchor == .right && isBeside ? 80 : share) / 100
         let growRight = anchor == .right ? 0 : isOpen && anchor == .left ? max(0, Int(right) - lineH / 2) : Int(right) * (anchor == .left ? max(54, share) : share) / 100
-        x -= growLeft; w += growLeft + (isCard ? 0 : highlights.isEmpty ? growRight : isOpen ? growRight : max(0, min(Int(right) - lineH * 6 / 10, Int(right) * 9 / 10))) // tags keep their distance
+        x -= growLeft; w += growLeft + (highlights.isEmpty ? growRight : isOpen ? growRight : max(0, min(Int(right) - lineH * 6 / 10, Int(right) * 9 / 10))) // tags keep their distance
         indent = count > 1 && anchor == .left ? max(0, block.lines[0].minX - blockLeft) : 0
 
         self.block = block; self.text = block.text
