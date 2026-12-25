@@ -221,10 +221,10 @@ enum BrowserMenu {
         guard ticket.isValid else { return .stopped }
         guard let area = area(pid) else { return .noPage }
         var outcome = Outcome.noMenu
-        // The page itself first. Where a picture or a link is at that place its menu is another one,
-        // so a plain text is tried next.
-        for isText in [false, true] {
-            guard let element = isText ? plainText(in: area) : area else { break }
+        // A plain text first: Dia opens no menu for the page itself, and where a picture or a link is
+        // in its middle the menu is another one. Then the page, for one without such a text.
+        for isText in [true, false] {
+            guard let element = isText ? plainText(in: area, of: pid) : area else { continue }
             if let objection = objection(pid, area, address, ticket) { return objection }
             guard !isInUse else { return .changed }
             guard let next = open(element, pid, { menu in
@@ -321,16 +321,31 @@ enum BrowserMenu {
         return [CGEventType.leftMouseDown, .rightMouseDown, .keyDown].contains { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < time }
     }
 
-    private static func plainText(in area: AXUIElement) -> AXUIElement? {
-        var next = children(area), looked = 0
-        while let e = next.popLast(), looked < 400 {
+    /// One that is on screen, or else the first of the page: it may be scrolled down.
+    private static func plainText(in area: AXUIElement, of pid: pid_t) -> AXUIElement? {
+        let window: AXUIElement? = value(app(pid), kAXFocusedWindowAttribute), until = Date().addingTimeInterval(0.6)
+        var seen = window.flatMap(frame) ?? .null
+        // Not right at the edge, where a bar of the browser or of the page can cover it.
+        if !seen.isNull { seen = seen.insetBy(dx: seen.width * 0.05, dy: seen.height * 0.2) }
+        var next = children(area), looked = 0, first: AXUIElement?
+        while let e = next.popLast(), looked < 3000, Date() < until {
             looked += 1
             let role = role(e)
             if role == kAXStaticTextRole as String {
-                if let text: String = value(e, kAXValueAttribute), text.count > 12 { return e }
+                guard let text: String = value(e, kAXValueAttribute), text.count > 12 else { continue }
+                if first == nil { first = e }
+                guard let place = frame(e) else { continue }
+                if seen.contains(CGPoint(x: place.midX, y: place.midY)) { return e }
             } else if !["AXLink", kAXButtonRole, kAXImageRole, kAXTextFieldRole, kAXTextAreaRole].contains(role ?? "") { next += children(e).reversed() }
         }
-        return nil
+        return first
+    }
+
+    private static func frame(_ e: AXUIElement) -> CGRect? {
+        guard let at: AXValue = value(e, kAXPositionAttribute) else { return nil }
+        var point = CGPoint.zero
+        guard AXValueGetValue(at, .cgPoint, &point) else { return nil }
+        return CGRect(origin: point, size: size(e))
     }
 
     enum Match { case yes, otherLanguage, no }
