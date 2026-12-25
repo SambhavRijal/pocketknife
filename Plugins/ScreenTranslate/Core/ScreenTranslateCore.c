@@ -232,6 +232,60 @@ LTMatch lt_match(const uint8_t *p, int pw, int ph, uint8_t bg, uint8_t fg,
     return m;
 }
 
+int lt_same(const uint8_t *p, int pw, uint8_t bg, uint8_t fg, int r0, int r1, int c0, int c1, int cell,
+            const uint8_t *l, int w, int h, int x, int y) {
+    /* What is behind them may be a little lighter or darker now. */
+    int far = abs((int)fg - bg) / 4, half = cell / 2 < 4 ? 4 : cell / 2, most = 2 + half * half / 64;
+    if (far < 10) far = 10;
+    if (far > INK) far = INK;
+    if (c0 < 0) c0 = 0;
+    if (c1 > pw) c1 = pw;
+    if (x + c0 < 0 || x + c1 > w || y + r0 < 0 || y + r1 > h || r0 >= r1 || c0 >= c1) return 0;
+    /* One line of letters after the other, in overlapping pieces half a letter wide. What differs is
+       counted by column first, so nothing is looked at twice and many of them go at the same time. */
+    int n = c1 - c0;
+    uint16_t bad[n];
+    const uint8_t limit = (uint8_t)far;
+    for (int top = r0; top < r1; top += cell) {
+        int b = top + cell < r1 ? top + cell : r1;
+        memset(bad, 0, sizeof bad);
+        for (int r = top; r < b; r++) {
+            const uint8_t *a = p + (size_t)r * pw + c0, *o = l + (size_t)(y + r) * w + x + c0;
+            for (int i = 0; i < n; i++) {
+                uint8_t d = a[i] > o[i] ? (uint8_t)(a[i] - o[i]) : (uint8_t)(o[i] - a[i]);
+                bad[i] = (uint16_t)(bad[i] + (d > limit));
+            }
+        }
+        for (int c = 0; c < n; c += half / 2) {
+            int sum = 0, e = c + half < n ? c + half : n;
+            for (int i = c; i < e; i++) sum += bad[i];
+            if (sum > most) return 0;
+        }
+    }
+    return 1;
+}
+
+int lt_find_row(const uint8_t *p, int pw, int ph, uint8_t bg, uint8_t fg,
+                const uint8_t *l, int w, int h, int x, int32_t *out, int maxOut) {
+    int stroke = abs((int)fg - bg) / 2, x0 = x < 0 ? -x : 0, x1 = x + pw > w ? w - x : pw, row = -1, most = 0, n = 0;
+    if (stroke < 12) stroke = 12;
+    if (x1 - x0 < pw / 2 || x1 <= x0) return 0;
+    for (int r = 0; r < ph; r++) {
+        int ink = 0;
+        for (int c = x0; c < x1; c++) ink += abs((int)p[(size_t)r*pw+c] - bg) > stroke;
+        if (ink > most) { most = ink; row = r; }
+    }
+    if (most < 12) return 0;
+    const uint8_t *a = p + (size_t)row * pw;
+    for (int y = 0; y < h && n < maxOut; y++) {
+        const uint8_t *b = l + (size_t)y * w + x;
+        int bad = 0, most_bad = 1 + most / 10;
+        for (int c = x0; c < x1 && bad <= most_bad; c++) bad += abs((int)a[c] - (int)b[c]) > INK;
+        if (bad <= most_bad) out[n++] = y - row;
+    }
+    return n;
+}
+
 static int column_flat(const uint8_t *l, int w, int x, int y0, int y1, int ref) {
     for (int y = y0; y < y1; y++) if (abs((int)l[(size_t)y*w+x] - ref) > 10) return 0;
     return 1;

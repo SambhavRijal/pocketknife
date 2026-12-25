@@ -50,6 +50,8 @@ struct TextPiece {
     var content: Content
     /// Empty pixels in front of it.
     var gap: CGFloat = 0
+    /// A time or "(edited)" behind the words: a picture that goes along with their end, exactly as it was.
+    var isTail = false
 
     var words: String? {
         if case .words(let text, _, _) = content { return text }
@@ -134,10 +136,17 @@ enum ScreenReader {
             guard distance < rect.height * 0.8 else { return false }
             // This close to the edge its lower half may be missing, on a tag even without a trace.
             if distance < rect.height * 0.2 { return true }
-            let x = min(max(0, Int(rect.minX)), frame.width - 1), at = (row * frame.width + x) * 4
-            return frame.bgra.withUnsafeBufferPointer { p in
-                lt_row_share(p.baseAddress, Int32(frame.width * 4), Int32(row), Int32(x), Int32(min(CGFloat(frame.width), rect.maxX)), [p[at], p[at + 1], p[at + 2]], 60) < 100
+            let x = min(max(0, Int(rect.minX)), frame.width - 1)
+            func hasInk(_ y: Int) -> Bool {
+                let at = (y * frame.width + x) * 4
+                return frame.bgra.withUnsafeBufferPointer { p in
+                    lt_row_share(p.baseAddress, Int32(frame.width * 4), Int32(y), Int32(x), Int32(min(CGFloat(frame.width), rect.maxX)), [p[at], p[at + 1], p[at + 2]], 60) < 100
+                }
             }
+            guard hasInk(row) else { return false }
+            // With nothing in between, what is at the edge belongs to the line beyond this one.
+            let between = CGFloat(row) > rect.midY ? Int(rect.maxY)..<max(Int(rect.maxY), row) : row..<max(row, Int(rect.minY))
+            return between.allSatisfy(hasInk)
         }
         var cut: CGFloat?, readFrom: Int?, half: [CGRect] = []
         var found: [ReadLine] = [], cutOff: [Range<Int>] = []
@@ -186,12 +195,20 @@ enum ScreenReader {
         parts.withUnsafeMutableBufferPointer { parts in
             nonisolated(unsafe) let parts = parts
             let found = found
-            DispatchQueue.concurrentPerform(iterations: found.count) { i in
-                parts[i] = letters(of: found[i], plain).filter { !hasLostNumber($0, found[i]) }
+            // The longest first, or the last one keeps all others waiting.
+            let order = found.indices.sorted { found[$0].rect.width > found[$1].rect.width }
+            DispatchQueue.concurrentPerform(iterations: found.count) { k in
+                let i = order[k]
+                var own = [found[i]]
+                if let better = found[i].second?.wait() {
+                    own = better.alone(frame).divided(frame)
+                    for k in own.indices { own[k].starts = found[i].starts }
+                }
+                parts[i] = own.flatMap { line in letters(of: line, plain).filter { !hasLostNumber($0, line) } }
             }
         }
-        let lines = joinRows(parts.flatMap { $0 })
-        var blocks = groupIntoBlocks(lines, frame)
+        let lines = joinTails(joinRows(parts.flatMap { $0 }.filter { !isInitial($0, frame) }), read, plain)
+        var blocks = groupIntoBlocks(lines, frame, readFrom: area.minY)
         // More of this paragraph may follow below: read it in one go next time. While scrolling only a
         // low band is read, and a headline of three lines nearly fills it.
         if area.maxY < CGFloat(frame.height) {
@@ -251,6 +268,18 @@ enum ScreenReader {
         return line.confidence > 0.9 && wanted < 9 ? [] : best
     }
 
+    /// The picture of someone without one: the first letter of a name in a coloured square, and something beside it.
+    private static func isInitial(_ line: StyledLine, _ frame: CapturedFrame) -> Bool {
+        guard line.pieces.count == 1, line.pieces[0].words?.count == 1 else { return false }
+        let box = tag(line) ?? line.limits
+        guard box.height > line.rect.height * 1.3, abs(box.width - box.height) < box.height * 0.25 else { return false }
+        let from = Int(box.maxX) + 4, to = min(frame.width, Int(box.maxX + box.width)), y0 = max(0, Int(box.minY)), y1 = min(frame.height, Int(box.maxY))
+        guard from < to, y0 < y1 else { return false }
+        let page = Int(frame.luma[y0 * frame.width + from]), y = Int(line.rect.midY), own = Int(frame.luma[y * frame.width + Int(box.minX) + 4])
+        guard abs(page - own) > 12 else { return false }
+        return stride(from: y0, to: y1, by: 2).contains { y in (from..<to).contains { abs(Int(frame.luma[y * frame.width + $0]) - page) > 40 } }
+    }
+
     /// "万件" of "6.9万件": without its number it says something else.
     private static func hasLostNumber(_ line: StyledLine, _ read: ReadLine) -> Bool {
         guard line.pieces.count == 1, let text = line.pieces[0].words, let first = text.first, "万千億件円".contains(first),
@@ -270,9 +299,10 @@ enum ScreenReader {
 
     /// Joins the lines of one paragraph, so it's translated as whole sentences. Rows of a list
     /// or menu stay separate: a line only continues when the one before it was full.
-    static func groupIntoBlocks(_ input: [StyledLine], _ frame: CapturedFrame) -> [ScreenTextBlock] {
+    static func groupIntoBlocks(_ input: [StyledLine], _ frame: CapturedFrame, readFrom top: CGFloat = 0) -> [ScreenTextBlock] {
         var blocks: [ScreenTextBlock] = []
-        for line in joinTags(input).sorted(by: { ($0.rect.minY, $0.rect.minX) < ($1.rect.minY, $1.rect.minX) }) {
+        let all = joinTags(input).sorted(by: { ($0.rect.minY, $0.rect.minX) < ($1.rect.minY, $1.rect.minX) })
+        for line in all {
             let r = line.rect, isTag = tag(line) != nil
             let match = blocks.lastIndex { block in
                 let last = block.lines[block.lines.count - 1], height = last.height
@@ -289,7 +319,7 @@ enum ScreenReader {
                 // So do brackets, though the letters between them are as wide as before.
                 let isSameLetter = line.em > 0 && block.em > 0 && abs(line.em - block.em) < block.em * 0.07 && gap < height * 0.5 && width > height * 8
                 let isSameSize = abs(r.height - height) < height * (isSameLetter || width > height * 15 && r.width > height * 15 ? 0.5 : 0.3)
-                if isTag { return false }
+                if isTag || block.pieces.last?.isTail == true { return false }
                 // A picture in front starts something new, such as the author under a title.
                 if line.limits.minX > line.start + height * 0.5 { return false }
                 // A title and the smaller line under it are two texts.
@@ -297,7 +327,7 @@ enum ScreenReader {
                 if line.em > 0, block.em > 0, abs(line.em - block.em) > max(line.em, block.em) * 0.13, (line.em < block.em) == (r.height < height), abs(r.height - height) > height * 0.08 { return false }
                 return isSameSize && gap > -height * 0.4 && gap < height * 0.65
                     && (sameLeft || sameCentre) && wasFull
-                    && block.limits.maxX > r.maxX && continues(block, line) && !isDivided(last, r, line.background, frame)
+                    && block.limits.maxX > r.maxX && continues(block, line) && !endsHere(block, line, all, frame, top, room: min(block.limits.maxX, line.limits.maxX) - last.maxX) && !isDivided(last, r, line.background, frame)
             }
             if let match {
                 blocks[match].pieces = join(blocks[match].pieces, line.pieces)
@@ -312,6 +342,75 @@ enum ScreenReader {
             }
         }
         return blocks
+    }
+
+    /// Someone pressed Return after this line, as in a chat: the first word of the next one would have
+    /// fitted, going by how far the lines around it reach, or there is more space than between others.
+    private static func endsHere(_ block: ScreenTextBlock, _ next: StyledLine, _ all: [StyledLine], _ frame: CapturedFrame, _ top: CGFloat, room: CGFloat) -> Bool {
+        let last = block.lines[block.lines.count - 1], height = last.height, start = last.minX
+        var near = all.filter { abs($0.rect.minX - start) < height * 0.6 && abs($0.rect.height - height) < height * 0.35 && abs($0.rect.midY - last.midY) < height * 14 }.map(\.rect)
+        let pitch = next.rect.midY - last.midY
+        let em = next.em > 0 ? next.em : height * 0.85
+        // It reaches the end of its column, so there the page wrapped it, whatever a footnote does to the boxes.
+        let isFull = room < em * 3.2
+        let steps = zip(near, near.dropFirst()).map { $1.midY - $0.midY }.filter { $0 > height * 0.9 }.sorted()
+        let usual = steps.isEmpty ? pitch : steps[isFull ? steps.count / 2 : steps.count / 6]
+        if pitch > usual * (isFull ? 1.35 : 1.22), pitch - usual > 3 { return true }
+        guard !isFull, let text = next.pieces.first(where: { $0.words != nil })?.words else { return false }
+        // Only a part of the page is read at a time; the lines above it still show how far they go.
+        if last.minY - top < height * 14 { near += rows(above: min(top, last.minY), start, height, next.background, frame) }
+        near.sort { $0.minY < $1.minY }
+        // Lines that wrap end at about the same place, also where a picture beside them makes them shorter.
+        let isAligned = near.filter { $0 != last && abs($0.midY - last.midY) < height * 4.6 && abs($0.maxX - last.maxX) < em * 1.3 }.count > 1
+        let reach = near.map(\.maxX).max() ?? last.maxX
+        if room > em * 12, !splitsWord(block.text, text) {
+            // By far the longest of many, with a lot of room beside it: it didn't end there for want of space.
+            // Forty characters and more are typed without Return, so then the page has wrapped them.
+            let others = near.filter { $0 != last }
+            if !isAligned, last.width < em * 42, others.count > 4, others.allSatisfy({ $0.maxX < last.maxX - em * 3 }) { return true }
+            // Half of the lines around it, without more space between any of them, end early: nothing wraps here.
+            let step = min(usual, pitch) * 1.22
+            var from = near.firstIndex(of: last) ?? 0, to = from
+            while from > 0, near[from].midY - near[from - 1].midY < step { from -= 1 }
+            while to + 1 < near.count, near[to + 1].midY - near[to].midY < step { to += 1 }
+            let row = near[from..<to], end = near[from...to].map(\.maxX).max()!
+            if row.count > 2, row.filter({ $0.maxX < end - em * 3 }).count * 2 >= row.count { return true }
+        }
+        guard !isAligned else { return false }
+        let word = text.prefix { !isCJK($0) && !$0.isWhitespace }.count
+        return reach - last.maxX > em * (word > 0 ? CGFloat(word) * 0.6 : 1) + em * 3
+    }
+
+    /// A word that goes on in the next line, "ございま" and "せん": nobody presses Return there.
+    private static func splitsWord(_ a: String, _ b: String) -> Bool {
+        let a = String(a.suffix(12)), text = a + b.prefix(8), edge = text.index(text.startIndex, offsetBy: a.count)
+        guard edge > text.startIndex, edge < text.endIndex else { return false }
+        let words = NLTokenizer(unit: .word)
+        words.string = text
+        return words.tokenRange(at: edge).lowerBound < edge
+    }
+
+    /// Lines of text higher up that start at the same place, going by their pixels alone.
+    private static func rows(above y: CGFloat, _ start: CGFloat, _ height: CGFloat, _ background: PixelColor, _ frame: CapturedFrame) -> [CGRect] {
+        let x0 = max(0, Int(start - height * 0.2)), x1 = min(frame.width, Int(start + height * 2)), top = max(0, Int(y - height * 14)), bottom = min(frame.height, Int(y) - 2)
+        guard x1 > x0, bottom > top else { return [] }
+        let ground = Int(background.luma)
+        func hasInk(_ x: Int, _ y: Int) -> Bool { abs(Int(frame.luma[y * frame.width + x]) - ground) > 40 }
+        var result: [CGRect] = [], from: Int?
+        for y in top..<bottom {
+            if (x0..<x1).contains(where: { hasInk($0, y) }) { from = from ?? y; if y < bottom - 1 { continue } }
+            guard let first = from else { continue }
+            from = nil
+            guard first > top, CGFloat(y - first) > height * 0.5, CGFloat(y - first) < height * 1.3,
+                  !(max(0, x0 - Int(height * 0.8))..<x0).contains(where: { x in (first..<y).contains { hasInk(x, $0) } }) else { continue }
+            var end = x0, x = x0
+            while x < frame.width, CGFloat(x - end) < height * 1.3 {
+                if stride(from: first, to: y, by: 2).contains(where: { hasInk(x, $0) }) { end = x }
+                x += 1
+            }
+            result.append(CGRect(x: start, y: CGFloat(first), width: CGFloat(end + 1) - start, height: CGFloat(y - first)))
+        }
+        return result
     }
 
     /// Recognition can end a line at a bracket and call the rest of it another one.
@@ -340,6 +439,62 @@ enum ScreenReader {
             result[before].limits = CGRect(x: was.limits.minX, y: was.limits.minY, width: max(was.limits.maxX, line.limits.maxX) - was.limits.minX, height: was.limits.height)
             result[before].em = max(was.em, line.em)
             if line.sample.text.count > was.sample.text.count { result[before].sample = line.sample }
+        }
+        return result
+    }
+
+    /// A time or "(edited)" behind the words can be read as a line of its own. It goes along with them all the same.
+    private static func joinTails(_ input: [StyledLine], _ read: [ReadLine], _ frame: CapturedFrame) -> [StyledLine] {
+        var result = input
+        for own in read {
+            let text = own.text.filter { !$0.isWhitespace }, r = own.rect
+            let isTime = text.range(of: "^[0-9]{1,2}[:：][0-9]{2}([AaPp][\\p{Latin}\\p{Cyrillic}]{0,2})?$", options: .regularExpression) != nil
+            guard isTime || text.range(of: "^[(（]?edited[)）]?$", options: [.regularExpression, .caseInsensitive]) != nil else { continue }
+            func size(_ line: StyledLine) -> CGFloat { line.em > 0 ? line.em : line.rect.height * 0.85 }
+            guard let i = result.indices.filter({ i in
+                let line = result[i], shared = min(line.rect.maxY, r.maxY) - max(line.rect.minY, r.minY)
+                guard line.pieces.last?.isTail != true, case .words(let words, let style, _)? = line.pieces.last(where: { $0.words != nil })?.content, style.highlight == nil, words.contains(where: { isCJK($0) && $0.isLetter }) else { return false }
+                return shared > min(line.rect.height, r.height) * 0.6 && r.maxX > line.rect.maxX + size(line) && r.midX > line.rect.maxX && r.minX - line.rect.maxX < size(line) * 3.4
+            }).max(by: { result[$0].rect.maxX < result[$1].rect.maxX }) else { continue }
+            let line = result[i], em = size(line)
+            /// Going left from there: where it starts, and where the thing before it ends, such as an emoji that wasn't read.
+            func hasInk(_ x: CGFloat) -> Bool {
+                frame.bgra.withUnsafeBufferPointer { lt_column_is($0.baseAddress, Int32(frame.width * 4), Int32(x), Int32(line.rect.minY), Int32(line.rect.maxY), line.background.bytes, 24) == 0 }
+            }
+            var from = r.midX.rounded(), before = line.rect.maxX, x = from
+            while x > line.rect.maxX {
+                if hasInk(x) { from = x } else if from - x > em * 0.3 { break }
+                x -= 1
+            }
+            while x > line.rect.maxX, !hasInk(x) { x -= 1 }
+            before = max(before, x)
+            guard from - before < em * 1.5 else { continue }
+            guard let area = LineAnalyser.tail(CGRect(x: from, y: line.rect.minY, width: r.maxX + 2 - from, height: line.rect.height), line.background, em, isTime: isTime,
+                                               end: line.limits.maxX > r.maxX ? line.limits.maxX : nil, frame) else { continue }
+            result[i].pieces.append(TextPiece(content: .picture(area), gap: max(1, area.minX - line.rect.maxX), isTail: true))
+            result[i].rect.size.width = area.maxX - line.rect.minX
+            result[i].limits.size.width = max(line.limits.maxX, area.maxX) - line.limits.minX
+            result.removeAll { $0.rect.minX > line.rect.maxX && area.insetBy(dx: -4, dy: -4).contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) && !$0.pieces.contains { $0.words?.contains(where: isCJK) == true } }
+        }
+        // The small print beside a name isn't always read. Paler, lower than the name and alone behind it, it is its time.
+        for i in result.indices {
+            let line = result[i], em = line.em > 0 ? line.em : line.rect.height * 0.85
+            guard line.pieces.count == 1, case .words(let words, let style, let spans)? = line.pieces.first?.content, spans.isEmpty, style.highlight == nil, words.count < 12, words.allSatisfy({ isCJK($0) && $0.isLetter }),
+                  case let place = CGRect(x: line.rect.maxX + 3, y: line.rect.minY, width: em * 6, height: line.rect.height), place.maxX < min(line.limits.maxX, CGFloat(frame.width)),
+                  !read.contains(where: { $0.rect.minX > line.rect.minX + em && $0.rect.intersects(place.insetBy(dx: 0, dy: line.rect.height * 0.25)) }) else { continue }
+            let parts = frame.bgra.withUnsafeBufferPointer { p -> (from: CGFloat, to: CGFloat)? in
+                func isFree(_ x: CGFloat) -> Bool { lt_column_is(p.baseAddress, Int32(frame.width * 4), Int32(x), Int32(place.minY), Int32(place.maxY), line.background.bytes, 24) != 0 }
+                guard let from = stride(from: place.minX, to: place.minX + em * 1.5, by: 1).first(where: { !isFree($0) }) else { return nil }
+                var end = from
+                for x in stride(from: from, to: place.maxX, by: 1) { if !isFree(x) { end = x } else if x - end > em * 0.5 { return (from, end + 1) } }
+                return nil
+            }
+            guard let parts, parts.to - parts.from > em * 1.7, parts.from - line.rect.maxX > em * 0.15,
+                  let area = LineAnalyser.tail(CGRect(x: parts.from, y: line.rect.minY, width: parts.to - parts.from, height: line.rect.height), line.background, em, isTime: true, end: nil, frame), area.height < em * 0.85 else { continue }
+            let ink = PixelColor(frame.bgra.withUnsafeBufferPointer { lt_cell($0.baseAddress, Int32(frame.width * 4), Int32(area.minX), Int32(area.minY), Int32(area.width), Int32(area.height), line.background.bytes, 0) }.fg)
+            guard ink.distance(to: style.color) > 60 else { continue }
+            result[i].pieces.append(TextPiece(content: .picture(area), gap: max(1, area.minX - line.rect.maxX), isTail: true))
+            result[i].rect.size.width = area.maxX - line.rect.minX
         }
         return result
     }

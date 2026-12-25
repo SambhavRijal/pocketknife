@@ -9,9 +9,20 @@ struct ReadLine: @unchecked Sendable {
     var rect: CGRect
     /// It was read into the next line of its row, and ends where that starts.
     var isShortened = false
+    /// Something that isn't text follows in its row, and starts here.
+    var end = CGFloat.infinity
     /// Where the lines just above and below start: a column beside this one begins there.
     var starts: [CGFloat] = []
     var box: (Range<String.Index>) -> CGRect?
+    /// It is being read once more, which may give a better line.
+    var second: Later?
+
+    final class Later: @unchecked Sendable {
+        private let done = DispatchGroup()
+        private var line: ReadLine?
+        init(_ read: @escaping @Sendable () -> ReadLine?) { DispatchQueue.global(qos: .userInitiated).async(group: done) { self.line = read() } }
+        func wait() -> ReadLine? { done.wait(); return line }
+    }
 
     init(text: String, confidence: Float, rect: CGRect, box: @escaping (Range<String.Index>) -> CGRect?) {
         self.text = text; self.confidence = confidence; self.rect = rect; self.box = box
@@ -86,6 +97,10 @@ struct ReadLine: @unchecked Sendable {
                     if met(next) < met(b) - 0.1 { b = next }
                     end = next
                 }
+                // Or an emoji stands so close that it was measured with them: it has colours, they have none.
+                let earlier = stride(from: b - em * 0.6, to: b - em * 1.4, by: -1).filter { ink.indices.contains(Int($0) - from) && ink[Int($0) - from] < 0.15 }
+                if word.count > 7, let next = earlier.min(by: { met($0) < met($1) }), met(next) < met(b) - 0.15,
+                   colourful(frame, Int(next), Int(b), y0, y1) > 0.15, colourful(frame, Int(a), Int(next), y0, y1) < 0.03 { b = next }
             }
             guard b - a > rect.height * 0.55 * count, b - a < rect.height * 1.35 * count else { continue }
             for k in word {
@@ -133,6 +148,29 @@ struct ReadLine: @unchecked Sendable {
         return line
     }
 
+    /// "35.703" for "35,703" is another number. A comma reaches below the digits beside it, a point doesn't.
+    func withCommas(_ frame: CapturedFrame) -> ReadLine {
+        guard text.contains(".") else { return self }
+        var new = Array(text), isChanged = false
+        let places = Array(text.indices)
+        for k in new.indices where new[k] == "." && k > 0 && k + 3 < new.count {
+            guard new[k - 1].isNumber, new[k + 1...k + 3].allSatisfy(\.isNumber), k + 4 == new.count || !new[k + 4].isNumber,
+                  let a = box(places[k - 1]..<places[k]), let b = box(places[k + 1]..<places[k + 2]), b.midX > a.midX else { continue }
+            let y0 = max(0, Int(rect.minY)), y1 = min(frame.height, Int(rect.maxY) + 2), x0 = max(0, Int(a.minX)), x1 = min(frame.width, Int(b.maxX))
+            guard y1 - y0 > 8, x1 - x0 > 4 else { continue }
+            // How far down the ink of each column goes; the digits all end at the same height.
+            let ground = Int(frame.luma[y0 * frame.width + x0])
+            let feet = (x0..<x1).compactMap { x in (y0..<y1).last { abs(Int(frame.luma[$0 * frame.width + x]) - ground) > 80 } }
+            guard let low = feet.max(), let usual = Dictionary(grouping: feet, by: { $0 }).max(by: { ($0.value.count, $0.key) < ($1.value.count, $1.key) })?.key else { continue }
+            if CGFloat(low - usual) >= max(1, rect.height * 0.05), feet.filter({ $0 > usual }).count * 3 < feet.count { new[k] = ","; isChanged = true }
+        }
+        guard isChanged else { return self }
+        // Both are one byte long, so every letter is still found at its place.
+        var line = ReadLine(text: String(new), confidence: confidence, rect: rect, box: box)
+        line.isShortened = isShortened; line.starts = starts; line.end = end
+        return line
+    }
+
     /// The same line without the picture that stands before or after its words, when recognition
     /// took it into the box of the line but not into its text.
     func withoutPicture(_ frame: CapturedFrame, inFront: Bool) -> ReadLine? {
@@ -175,8 +213,31 @@ struct ReadLine: @unchecked Sendable {
         if trimmed.startIndex > text.startIndex, let first = own.indices.first, let r = place(first..<own.index(after: first)) { x0 = max(x0, r.minX) }
         if range.upperBound < text.endIndex, let last = own.indices.last, let r = place(last..<own.endIndex) { x1 = min(x1, r.maxX) }
         var line = ReadLine(text: own, confidence: confidence, rect: CGRect(x: x0, y: rect.minY, width: max(1, x1 - x0), height: rect.height), box: place)
-        line.isShortened = isShortened || range.upperBound < text.endIndex; line.starts = starts
+        line.isShortened = isShortened || range.upperBound < text.endIndex; line.starts = starts; line.end = end
         return line
+    }
+
+    /// How much of an area is in a bright colour, neither grey nor black nor white.
+    private func colourful(_ frame: CapturedFrame, _ from: Int, _ to: Int, _ y0: Int, _ y1: Int) -> Double {
+        var count = 0, all = 0
+        for y in y0..<max(y0, y1) { for x in max(0, from)..<max(max(0, from), min(frame.width, to)) {
+            let at = (y * frame.width + x) * 4, b = frame.bgra[at], g = frame.bgra[at + 1], r = frame.bgra[at + 2]
+            all += 1
+            if max(b, g, r) - min(b, g, r) > 70 { count += 1 }
+        } }
+        return all > 0 ? Double(count) / Double(all) : 0
+    }
+
+    /// The colour furthest from what is behind it.
+    private func strongest(_ frame: CapturedFrame, _ from: Int, _ to: Int, _ y0: Int, _ y1: Int, on page: PixelColor? = nil) -> PixelColor {
+        func pixel(_ x: Int, _ y: Int) -> PixelColor { let at = (y * frame.width + x) * 4; return PixelColor((frame.bgra[at], frame.bgra[at + 1], frame.bgra[at + 2])) }
+        let x0 = min(frame.width - 1, max(0, from)), x1 = min(frame.width, max(x0, to)), ground = page ?? pixel(x0, max(0, y0))
+        var most = 0, color = ground
+        for x in x0..<max(x0, x1) { for y in y0..<max(y0, y1) {
+            let own = pixel(x, y), away = own.distance(to: ground)
+            if away > most { most = away; color = own }
+        } }
+        return color
     }
 
     /// The empty columns between a character and the next, and whether the colour behind them changes.
@@ -211,32 +272,47 @@ struct ReadLine: @unchecked Sendable {
         }
         guard best.1 > best.0 + 2 else { return nil }
         if hasBar { return (best.0, best.1, true) }
-        let colors = (best.0 + 1..<best.1 - 1).map { x -> PixelColor in
+        var colors = (best.0 + 1..<best.1 - 1).map { x -> PixelColor in
             let at = (middle * frame.width + x) * 4
             return PixelColor((frame.bgra[at], frame.bgra[at + 1], frame.bgra[at + 2]))
         }
-        // Another colour, but wider than the stroke of a letter.
+        // It can begin in the last stroke of a letter such as 中, which is as even as what follows.
+        let narrow = max(2, Int(rect.height * 0.2))
+        func isStroke(_ color: PixelColor) -> Bool {
+            if strongest(frame, Int(a.minX), Int(a.maxX), y0, y1).distance(to: color) < 60 { return true }
+            // Or only the soft edge of one: what a tag is filled with is found all around the letter.
+            var same = 0, all = 0
+            for x in max(0, Int(a.minX))..<max(max(0, Int(a.minX)) + 1, min(frame.width, Int(a.maxX))) { for y in stride(from: y0, to: y1, by: 2) {
+                let at = (y * frame.width + x) * 4
+                all += 1
+                if PixelColor((frame.bgra[at], frame.bgra[at + 1], frame.bgra[at + 2])).distance(to: color) < 20 { same += 1 }
+            } }
+            return same * 7 < all
+        }
+        if let end = colors.firstIndex(where: { $0.distance(to: colors[0]) > 20 }), end <= narrow, isStroke(colors[0]) {
+            let start = (end..<colors.count).first { k in colors[k..<min(colors.count, k + 3)].allSatisfy { $0.distance(to: colors[k]) < 12 } } ?? end
+            best.0 += start; colors.removeFirst(start)
+        }
+        guard !colors.isEmpty else { return nil }
+        // Another colour, but wider than the stroke of a letter. Or a stroke that is much fainter than any
+        // letter, with room on both sides: the border around a piece of code.
         var width = 0
-        for color in colors {
+        for (k, color) in colors.enumerated() {
+            if (1...3).contains(width), k - width > 2, k + 3 < colors.count, colors[k..<k + 3].allSatisfy({ $0.distance(to: colors[0]) < 12 }),
+               colors[k - width..<k].allSatisfy({ $0.distance(to: colors[0]) < 130 }) { return (best.0, best.1, true) }
             width = color.distance(to: colors[0]) > 20 ? width + 1 : 0
-            if width > max(2, Int(rect.height * 0.2)) { return (best.0, best.1, true) }
+            if width > narrow { return (best.0, best.1, true) }
         }
         // Links in a row: no sentence has a hole as wide as that.
         if next != text.index(after: i), CGFloat(best.1 - best.0) > rect.height * 1.3, [text[..<next], text[next...]].allSatisfy({ part in part.filter(\.isLetter).count > 2 && part.contains(where: ScreenReader.isCJK) }) { return (best.0, best.1, true) }
         if CGFloat(best.1 - best.0) > rect.height * 1.5, [text[i], text[next]].allSatisfy({ ScreenReader.isCJK($0) && $0.isLetter }),
            [text[..<next], text[next...]].allSatisfy({ $0.filter(\.isLetter).count > 1 }) { return (best.0, best.1, true) }
-        // A link and a price in grey beside it.
-        guard CGFloat(best.1 - best.0) > rect.height * 0.7, [text[i], text[next]].allSatisfy({ ScreenReader.isCJK($0) && $0.isLetter }) else { return (best.0, best.1, false) }
-        func ink(_ r: CGRect) -> PixelColor {
-            var most = 0, color = colors[0]
-            let x0 = max(0, Int(r.minX))
-            for x in x0..<max(x0, min(frame.width, Int(r.maxX))) { for y in y0..<y1 {
-                let at = (y * frame.width + x) * 4, own = PixelColor((frame.bgra[at], frame.bgra[at + 1], frame.bgra[at + 2])), away = own.distance(to: colors[0])
-                if away > most { most = away; color = own }
-            } }
-            return color
-        }
-        let one = ink(a), other = ink(b)
+        // "Files and links" and the next tab, which has other letters.
+        if CGFloat(best.1 - best.0) > rect.height * 0.9, [text[..<next], text[next...]].contains(where: { !$0.contains(where: ScreenReader.isCJK) && $0.filter(\.isLetter).count > 2 }),
+           [text[..<next], text[next...]].contains(where: { $0.filter { ScreenReader.isCJK($0) && $0.isLetter }.count > 1 }) { return (best.0, best.1, true) }
+        // A link and a price in grey beside it. Or short choices of which one is on, a little closer together.
+        guard CGFloat(best.1 - best.0) > rect.height * (text[..<next].filter { !$0.isWhitespace }.count < 6 ? 0.5 : 0.7), [text[i], text[next]].allSatisfy({ ScreenReader.isCJK($0) && $0.isLetter }) else { return (best.0, best.1, false) }
+        let one = strongest(frame, Int(a.minX), Int(a.maxX), y0, y1, on: colors[0]), other = strongest(frame, Int(b.minX), Int(b.maxX), y0, y1, on: colors[0])
         return (best.0, best.1, min(one.distance(to: colors[0]), other.distance(to: colors[0])) > 60 && one.distance(to: other) > 110)
     }
 
@@ -284,8 +360,8 @@ struct ReadLine: @unchecked Sendable {
     }
 
     /// One box over two rows of letters, with nothing between them: no reading of that is right.
-    func isTwoRows(_ frame: CapturedFrame) -> Bool {
-        let x0 = max(0, Int(rect.minX)), x1 = min(frame.width, Int(rect.maxX)), y0 = max(0, Int(rect.minY)), y1 = min(frame.height, Int(rect.maxY)), height = y1 - y0
+    func isTwoRows(_ frame: CapturedFrame, besidePicture: Bool = false) -> Bool {
+        let x0 = max(0, Int(rect.minX + (besidePicture ? rect.height : 0))), x1 = min(frame.width, Int(rect.maxX)), y0 = max(0, Int(rect.minY)), y1 = min(frame.height, Int(rect.maxY)), height = y1 - y0
         guard height > 30, x1 - x0 > height * 2, text.count > 4 else { return false }
         var rows: [Int] = [], gap = 0 // how high each row of letters is, and what is between them
         for y in y0..<y1 {
@@ -308,7 +384,25 @@ struct ReadLine: @unchecked Sendable {
             let rest = letters.dropFirst(), size = CGFloat(gap.x1 - gap.x0)
             let isNumber = first.isNumber && ScreenReader.isCJK(second) && second.isLetter && !"日月年時分秒件回人個本円位歳名番第点度万千億倍つ代泊枚台冊社店組階部章巻話曲杯匹頭軒席種類都道府県市区町村週曜月期級段品箱袋本個着足点位号丁目".contains(second)
             let isKnown = ScreenReader.isCJK(first) && CommonLabels.answer(String(rest), from: "ja", to: "en") != nil && CommonLabels.answer(letters, from: "ja", to: "en") == nil
-            if size > rect.height * 0.25 && isNumber || size > rect.height * 0.12 && isKnown { line = part(text.index(after: text.startIndex)..<text.endIndex) }
+            // The icon of a tab, a box with lines in it, has a space behind it, or a word that it can't belong to.
+            let isSpaced = text.dropFirst().first?.isWhitespace == true
+            let isBox = rest.count > 3 && (isSpaced && "目日曰囲圓回田画口ロ国三■□▤▦◉◎".contains(first) && ScreenReader.isCJK(second)
+                || "目曰囲圓回■□▤▦".contains(first) && ("\u{30A1}"..."\u{30FA}").contains(second))
+            if size > rect.height * 0.25 && (isNumber || isBox) || size > rect.height * 0.12 && isKnown { line = part(text.index(after: text.startIndex)..<text.endIndex) }
+        }
+        // The button behind the last tab is no part of its name.
+        if let last = letters.last, "+＋".contains(last), let end = line.text.lastIndex(of: last), line.text.contains(where: ScreenReader.isCJK),
+           let before = line.text[..<end].lastIndex(where: { $0.isLetter || $0.isNumber }), let a = line.box(before..<line.text.index(after: before)), line.rect.maxX - a.maxX > rect.height * 1.6 {
+            func hasInk(_ x: Int) -> Bool {
+                let ys = max(0, Int(rect.midY - rect.height * 0.2))..<min(frame.height, Int(rect.midY + rect.height * 0.2)), first = Int(frame.luma[ys.lowerBound * frame.width + x])
+                return ys.contains { abs(Int(frame.luma[$0 * frame.width + x]) - first) > 40 }
+            }
+            var x = min(frame.width - 1, Int(line.rect.maxX) + 2)
+            while x > Int(a.maxX), !hasInk(x) { x -= 1 }
+            while x > Int(a.maxX), hasInk(x) || hasInk(x - 1) || hasInk(x - 2) { x -= 1 }
+            line.end = min(line.end, CGFloat(x) - rect.height * 0.3)
+            // What is left of "..." and a spot in the space behind it can't be told apart, so only the dots stay.
+            line = line.part(line.text.startIndex..<(line.text[before..<end].lastIndex(where: { "….".contains($0) }).map { line.text.index(after: $0) } ?? line.text.index(after: before)))
         }
         // No line begins with a comma.
         if let first = line.text.first, "，,".contains(first), line.text.count > 2 { line = line.part(line.text.index(after: line.text.startIndex)..<line.text.endIndex) }
@@ -325,8 +419,14 @@ struct ReadLine: @unchecked Sendable {
         let gaps = spots.map { line.space(after: $0, frame) }
         var holes = gaps.indices.filter { i in gaps[i].map { CGFloat($0.x1 - $0.x0) > rect.height * 0.95 } ?? false }
         if holes.count < 3 || zip(holes, holes.dropFirst()).contains(where: { $1 - $0 < 2 }) { holes = [] }
+        // Or at least three short words, all with more room between them than there is in a name.
+        let words = line.text.split(whereSeparator: \.isWhitespace)
+        if words.count > 2, words.allSatisfy({ $0.count < 5 && $0.allSatisfy { ScreenReader.isCJK($0) && $0.isLetter } }) {
+            let ends = gaps.indices.dropLast().filter { line.text.index(after: spots[$0]) != spots[$0 + 1] }
+            if ends.allSatisfy({ i in gaps[i].map { CGFloat($0.x1 - $0.x0) > rect.height * 0.45 } ?? false }) { holes = Array(ends) }
+        }
         for (k, i) in spots.enumerated() {
-            guard let gap = gaps[k], gap.isEdge || holes.contains(k), CGFloat(gap.x1 - gap.x0) > rect.height * 0.5 else { continue }
+            guard let gap = gaps[k], gap.isEdge || holes.contains(k), CGFloat(gap.x1 - gap.x0) > rect.height * (holes.contains(k) ? 0.45 : 0.5) else { continue }
             let next = line.text.index(after: i)
             parts.append(line.part(start..<next))
             let y = Int(rect.midY) * frame.width
@@ -359,7 +459,7 @@ enum StripReader {
         // Lower ones let it find more of the small letters on a display that isn't Retina.
         let shared: CGFloat = frame.isCoarse ? 72 : 112, lowest: CGFloat = frame.isCoarse ? 230 : 400
         let count = min(5, Int((area.height - shared) / (lowest - shared)))
-        guard count > 1 else { return try entries(mended(readTogether(frame, [area], language)[0], frame, area, language), frame, language).map { $0.withFootnotes(frame) } }
+        guard count > 1 else { return try doubted(entries(mended(readTogether(frame, [area], language)[0], frame, area, language), frame, language).map { $0.withCommas(frame).withFootnotes(frame) }, frame, area, language) }
 
         // Strips share some rows, so a line at the edge of one is whole in the other.
         let height = ((area.height + shared * CGFloat(count - 1)) / CGFloat(count)).rounded(.up)
@@ -384,22 +484,33 @@ enum StripReader {
         }
         // Letters taller than what the strips share are whole in neither of them.
         let missing = cut.filter { line in !lines.contains { isSame($0.rect, line.rect) } }
-        if !missing.isEmpty {
-            var again: [CGRect] = []
-            for line in missing {
-                let r = line.rect.insetBy(dx: 0, dy: -max(60, line.rect.height * 1.5)).intersection(area)
-                let band = CGRect(x: area.minX, y: r.minY.rounded(), width: area.width, height: (r.maxY - r.minY.rounded()).rounded(.down))
-                if let i = again.firstIndex(where: { $0.intersects(band) }) { again[i] = again[i].union(band) } else { again.append(band) }
-            }
-            for (band, more) in zip(again, try readTogether(frame, again, language)) {
-                for line in more where line.rect.minY > band.minY + 2 || band.minY <= area.minY {
-                    guard line.rect.maxY < band.maxY - 2 || band.maxY >= area.maxY, !lines.contains(where: { isSame($0.rect, line.rect) }),
-                          missing.contains(where: { $0.rect.intersects(line.rect) }) else { continue }
-                    lines.append(line)
-                }
+        // They are read while other lines are read once more, as each of the two takes a tenth of a second.
+        let known = lines, both = Results()
+        let work = { @Sendable (i: Int) in
+            do { both.add(i == 0 ? try mended(known, frame, area, language) : try whole(missing, known, frame, area, language), i) } catch { both.fail(error) }
+        }
+        if missing.isEmpty { work(0) } else { DispatchQueue.concurrentPerform(iterations: 2, execute: work) }
+        let parts = try both.all(2)
+        return try doubted(entries(parts[0] + parts[1].filter { line in !parts[0].contains { isSame($0.rect, line.rect) } }, frame, language).map { $0.withCommas(frame).withFootnotes(frame) }, frame, area, language)
+    }
+
+    /// Reads bands around lines that were cut in every strip.
+    @available(macOS 15, *)
+    private static func whole(_ missing: [ReadLine], _ lines: [ReadLine], _ frame: CapturedFrame, _ area: CGRect, _ language: String) throws -> [ReadLine] {
+        var found: [ReadLine] = [], again: [CGRect] = []
+        for line in missing {
+            let r = line.rect.insetBy(dx: 0, dy: -max(60, line.rect.height * 1.5)).intersection(area)
+            let band = CGRect(x: area.minX, y: r.minY.rounded(), width: area.width, height: (r.maxY - r.minY.rounded()).rounded(.down))
+            if let i = again.firstIndex(where: { $0.intersects(band) }) { again[i] = again[i].union(band) } else { again.append(band) }
+        }
+        for (band, more) in zip(again, try readTogether(frame, again, language)) {
+            for line in more where line.rect.minY > band.minY + 2 || band.minY <= area.minY {
+                guard line.rect.maxY < band.maxY - 2 || band.maxY >= area.maxY, !(lines + found).contains(where: { isSame($0.rect, line.rect) }),
+                      missing.contains(where: { $0.rect.intersects(line.rect) }) else { continue }
+                found.append(line)
             }
         }
-        return try entries(mended(lines, frame, area, language), frame, language).map { $0.withFootnotes(frame) }
+        return found
     }
 
     /// The entries of a menu read as one long sentence, without a space where the holes are: each
@@ -455,16 +566,27 @@ enum StripReader {
             guard y1 > y0, Int(r.minX) < frame.width else { return false }
             return (Int(r.minX - r.height)..<Int(r.minX)).contains { x in (y0..<y1).contains { abs(Int(frame.luma[$0 * frame.width + x]) - Int(frame.luma[y0 * frame.width + x])) > 40 } }
         }.prefix(3)
-        guard !pairs.isEmpty || !begun.isEmpty else { return lines }
-        let some = Array(pairs.prefix(5)) + begun.map { ($0, $0) }
+        // A name and the message under it can be taken for one line, together with the picture on their left.
+        let double = lines.indices.filter { lines[$0].isTwoRows(frame, besidePicture: true) }.prefix(2)
+        guard !pairs.isEmpty || !begun.isEmpty || !double.isEmpty else { return lines }
+        let some = Array(pairs.prefix(5)) + begun.map { ($0, $0) } + double.map { ($0, $0) }
         let areas = some.map { i, j -> CGRect in
-            let r = lines[i].rect.union(lines[j].rect), size = lines[i].rect.height, more = i == j ? size * 5 : 0
+            if double.contains(i) {
+                let r = lines[i].rect
+                return CGRect(x: r.minX + r.height, y: r.minY - r.height * 0.1, width: r.width - r.height * 0.6, height: r.height * 1.2).integral.intersection(area)
+            }
+            let r = lines[i].rect.union(lines[j].rect), size = lines[i].rect.height, more = i == j && begun.contains(i) ? size * 5 : 0
             return CGRect(x: r.minX - more, y: r.minY, width: r.width + more, height: r.height).insetBy(dx: -size, dy: -size * 0.6).integral.intersection(area)
         }
         var gone: Set<Int> = [], new: [ReadLine] = []
         for (pair, found) in zip(some, try readTogether(frame, areas, language)) {
             let whole = lines[pair.0].rect.union(lines[pair.1].rect)
             guard !gone.contains(pair.0), !gone.contains(pair.1) else { continue }
+            if double.contains(pair.0) {
+                let rows = found.filter { $0.confidence > 0.25 && $0.rect.height < lines[pair.0].rect.height * 0.7 }
+                if Set(rows.map { $0.rect.midY < lines[pair.0].rect.midY }).count == 2 { gone.insert(pair.0); new += rows }
+                continue
+            }
             if pair.0 == pair.1 {
                 let own = lines[pair.0]
                 func tail(_ text: String) -> String { String(text.filter { $0.isLetter && $0 != "ー" }) }
@@ -481,13 +603,52 @@ enum StripReader {
         return lines.indices.filter { !gone.contains($0) }.map { lines[$0] } + new
     }
 
+    /// Not sure of a sentence, it can have left out a letter, and another is as wide as two: "おいで" for "お揃いで".
+    /// The line is read again while the page goes on without it.
+    @available(macOS 15, *)
+    private static func doubted(_ lines: [ReadLine], _ frame: CapturedFrame, _ area: CGRect, _ language: String) -> [ReadLine] {
+        func letters(_ text: String) -> [Character] { text.filter { ScreenReader.isCJK($0) && $0.isLetter } }
+        let unsure = lines.indices.filter { i in
+            let line = lines[i], text = line.text
+            guard line.confidence > 0.25, line.confidence < 0.6, line.rect.height > 12, letters(text).count > 6, !text.contains(where: \.isWhitespace) else { return false }
+            let boxes = text.indices.filter { ScreenReader.isCJK(text[$0]) || !text[$0].isASCII }.compactMap { i in line.box(i..<text.index(after: i)).map { (box: $0, isLetter: text[i].isLetter) } }
+            guard let widest = boxes.max(by: { $0.box.width < $1.box.width }) else { return false }
+            let em = boxes.map(\.box.width).sorted()[boxes.count / 2]
+            // An emoji is read as some sign, whose box then has the last letter before it as well.
+            return widest.box.width > em * (widest.isLetter ? 2.3 : 1.7) && holdsTwo(widest.box, em, frame)
+        }.prefix(2)
+        var lines = lines
+        for i in unsure {
+            let own = lines[i], size = own.rect.height, place = own.rect.insetBy(dx: -size, dy: -size * 0.6).integral.intersection(area)
+            nonisolated(unsafe) let frame = frame
+            lines[i].second = ReadLine.Later {
+                let old = letters(own.text)
+                guard let one = try? readKept(frame, place, language).first(where: { $0.confidence > 0.9 && isSame($0.rect, own.rect) && abs($0.rect.width - own.rect.width) < size * 0.7 }) else { return nil }
+                // At most the letter that an emoji was taken for is missing now.
+                let change = letters(one.text).difference(from: old)
+                return !change.insertions.isEmpty && change.insertions.count < 3 && change.removals.count < 2 && change.removals.count <= change.insertions.count ? one.withFootnotes(frame) : nil
+            }
+        }
+        return lines
+    }
+
+    /// Two letters with only a little space between them. The last box of a line is often as wide, but half empty.
+    private static func holdsTwo(_ box: CGRect, _ em: CGFloat, _ frame: CapturedFrame) -> Bool {
+        let y0 = max(0, Int(box.minY + box.height * 0.1)), y1 = min(frame.height, Int(box.maxY - box.height * 0.1))
+        guard y1 > y0 else { return false }
+        var letters: [(from: Int, to: Int)] = []
+        for x in max(0, Int(box.minX - em * 0.2))..<min(frame.width, Int(box.maxX + em * 0.2)) {
+            let first = Int(frame.luma[y0 * frame.width + x])
+            guard (y0..<y1).contains(where: { abs(Int(frame.luma[$0 * frame.width + x]) - first) > 24 }) else { continue }
+            if let last = letters.last, last.to == x { letters[letters.count - 1].to = x + 1 } else { letters.append((x, x + 1)) }
+        }
+        let whole = letters.filter { CGFloat($0.to - $0.from) > em * 0.6 }
+        return zip(whole, whole.dropFirst()).contains { CGFloat($1.from - $0.to) < em * 0.3 }
+    }
+
     /// The newer interface prepares its own models.
     static func warmUp(_ image: CGImage, _ language: String) {
-        try? VNImageRequestHandler(cgImage: image, options: [:]).perform([kept.lock.withLock { () -> VNRecognizeTextRequest in
-            let request = kept.requests[language] ?? makeRequest(language)
-            kept.requests[language] = request
-            return request
-        }])
+        try? kept.with(language) { try VNImageRequestHandler(cgImage: image, options: [:]).perform([$0]) }
         guard #available(macOS 15, *) else { return }
         let done = DispatchSemaphore(value: 0)
         Task.detached { _ = try? await recognise(image, CGRect(x: 0, y: 0, width: 1, height: 1), 0.05, language); done.signal() }
@@ -592,15 +753,20 @@ enum StripReader {
     /// The older interface, before macOS 15 the only one.
     private final class Kept: @unchecked Sendable {
         let lock = NSLock()
-        var requests: [String: VNRecognizeTextRequest] = [:]
+        /// Those that aren't in use. Two readers at the same time need one each.
+        var requests: [String: [VNRecognizeTextRequest]] = [:]
+
+        func with<T>(_ language: String, _ work: (VNRecognizeTextRequest) throws -> T) rethrows -> T {
+            let request = lock.withLock { requests[language]?.popLast() } ?? makeRequest(language)
+            defer { lock.withLock { requests[language, default: []].append(request) } }
+            return try work(request)
+        }
     }
     private static let kept = Kept()
 
     private static func readKept(_ frame: CapturedFrame, _ area: CGRect, _ language: String) throws -> [ReadLine] {
         guard let image = frame.cgImage(area).map({ frame.isCoarse ? enlarged($0) : $0 }) else { return [] }
-        return try kept.lock.withLock {
-            let request = kept.requests[language] ?? makeRequest(language)
-            kept.requests[language] = request
+        return try kept.with(language) { request in
             request.minimumTextHeight = smallest(frame, area)
             try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
             return (request.results ?? []).compactMap { observation in

@@ -44,10 +44,15 @@ struct LineAnalyser {
         var isBarrier = false
         /// With so much space in front that it is a text of its own, like the next entry of a menu.
         var isApart = false
+        /// A time or "(edited)" beside the words: it stays as it is.
+        var isOwn = false
+        /// The same with nothing behind it: it goes along with the end of the words.
+        var isTail = false
     }
 
     private let frame: CapturedFrame
     private let starts: [CGFloat]
+    private let end: CGFloat
     private var rect: CGRect
     private var cells: [Cell] = []
     private var em: CGFloat = 0
@@ -69,7 +74,7 @@ struct LineAnalyser {
 
     init(frame: CapturedFrame, line: ReadLine) {
         self.frame = frame
-        starts = line.starts
+        starts = line.starts; end = line.end
         across = Int32(frame.width * 4)
         self.rect = Self.withoutBorder(line.rect.integral.intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height)), frame)
         // Between lines there is only background, so look a little further than the letters.
@@ -119,7 +124,8 @@ struct LineAnalyser {
             if !text[index].isWhitespace, let r = line.box(index..<next), r.width > 0 {
                 let x0 = max(self.rect.minX, r.minX.rounded()), x1 = min(self.rect.maxX, r.maxX.rounded())
                 // 一 ("one") and ー (a long vowel) look the same, but a vowel never follows a Chinese character.
-                let isOne = text[index] == "ー" && cells.last.map { (0x4E00...0x9FFF).contains($0.character.unicodeScalars.first!.value) } == true
+                // At the end of a name neither is it a dash.
+                let isOne = (text[index] == "ー" || "—–-".contains(text[index]) && r.width > self.rect.height * 0.6 && (next == text.endIndex || text[next].isWhitespace)) && cells.last.map { (0x4E00...0x9FFF).contains($0.character.unicodeScalars.first!.value) } == true
                 if x1 > x0 { cells.append(Cell(character: isOne ? "一" : text[index], x0: x0, x1: x1, colors: look(x0, x1))) }
             }
             index = next
@@ -546,6 +552,8 @@ struct LineAnalyser {
         guard !runs.isEmpty, isReadable else { return [] }
         measureGaps(&runs)
         keepBadge(&runs)
+        keepOwn(&runs)
+        keepTail(&runs)
         var groups: [ArraySlice<Run>] = [], start = 0
         for i in runs.indices {
             if runs[i].isBarrier {
@@ -565,8 +573,8 @@ struct LineAnalyser {
             let isBeforeBar = group.endIndex < runs.count && runs[group.endIndex].isBarrier
             // One of several beside each other stays where it starts.
             let low = isAfterBar ? right(runs[group.startIndex - 1]) + 2 : group.startIndex > 0 && !isBeforeBar ? max(0, left(group.first!) - 4) : 0
-            let high = group.endIndex < runs.count ? left(runs[group.endIndex]) - (isBeforeBar ? runs[group.endIndex].ground != nil || runs[group.endIndex].style != nil ? em * 0.5 : 2 : em * 0.4) : CGFloat(frame.width)
-            return line(Array(group), from: low, to: max(high, right(group.last!)), isFirst: group.startIndex == 0)
+            let high = group.endIndex < runs.count ? left(runs[group.endIndex]) - (isBeforeBar ? runs[group.endIndex].ground != nil || runs[group.endIndex].style != nil ? em * (runs[group.endIndex].isOwn ? 0.15 : 0.5) : 2 : em * 0.4) : CGFloat(frame.width)
+            return line(Array(group), from: low, to: max(min(high, end), right(group.last!)), isFirst: group.startIndex == 0)
         }
     }
 
@@ -585,6 +593,87 @@ struct LineAnalyser {
         var edge = Int32(min(runs[i].x1, CGFloat(frame.width)))
         frame.bgra.withUnsafeBufferPointer { p in while CGFloat(edge) > runs[i].x0, lt_column_is(p.baseAddress, across, edge - 1, y0, y1, c, 60) != 0 { edge -= 1 } }
         if CGFloat(edge) < runs[i].x1, CGFloat(edge) - 4 > runs[i].x0 { runs[i].x1 = CGFloat(edge) - 4 }
+    }
+
+    /// The time beside a name isn't touched, and nor is anything else at either end that has no
+    /// letters to translate, looks different and stands apart.
+    private func keepOwn(_ runs: inout [Run]) {
+        guard hasCJK, runs.count > 1 else { return }
+        func isForeign(_ run: Run) -> Bool { run.text.contains { ScreenReader.isCJK($0) && $0.isLetter } }
+        guard runs.contains(where: isForeign) else { return }
+        for i in runs.indices where runs[i].isOwn { runs[i].isBarrier = true }
+        for (i, gap, beside) in [(0, runs[1].gap, 1), (runs.count - 1, runs[runs.count - 1].gap, runs.count - 2)] {
+            guard let own = runs[i].style, let other = runs[beside].style, own.highlight == nil, other.highlight == nil, !isForeign(runs[i]), runs[i].text.filter({ $0.isLetter || $0.isNumber }).count > 1,
+                  gap > em * 0.8, own.color.distance(to: other.color) > 110 else { continue }
+            runs[i].isBarrier = true
+        }
+    }
+
+    /// With nothing further right in its row, what stays as it is behind the words moves with their end.
+    private func keepTail(_ runs: inout [Run]) {
+        var first = runs.count
+        while first > 0, runs[first - 1].isBarrier, let style = runs[first - 1].style, style.highlight == nil { first -= 1 }
+        guard first > 0, first < runs.count, !runs[first - 1].isBarrier, runs[first].gap <= em * 1.5 else { return }
+        // A time at the end of its row, as in a list of mails, is a column of its own.
+        let isTime = runs[first...].contains { $0.text.contains(":") || $0.text.contains("：") }
+        let place = CGRect(x: runs[first].x0, y: rect.minY, width: runs[runs.count - 1].x1 - runs[first].x0, height: rect.height)
+        guard let area = Self.tail(place, base, em, isTime: isTime, end: around.right, frame) else { return }
+        let gap = max(1, runs[first].gap - 1)
+        runs.removeLast(runs.count - first)
+        runs.append(Run(text: "", x0: area.minX, x1: area.maxX, style: nil, picture: area, gap: gap, isTail: true))
+    }
+
+    /// The pixels of a tail. nil: something else follows it in its row.
+    static func tail(_ place: CGRect, _ base: PixelColor, _ em: CGFloat, isTime: Bool, end: CGFloat?, _ frame: CapturedFrame) -> CGRect? {
+        let across = Int32(frame.width * 4), end = min(end ?? .infinity, CGFloat(frame.width))
+        return frame.bgra.withUnsafeBufferPointer { p in
+            func isFree(_ x: CGFloat) -> Bool { x >= CGFloat(frame.width) || lt_column_is(p.baseAddress, across, Int32(x), Int32(place.minY), Int32(place.maxY), base.bytes, 24) != 0 }
+            // Its last letter can be only half in its box.
+            let last = stride(from: place.maxX, to: place.maxX + em, by: 1).first(where: isFree) ?? place.maxX
+            let r = CGRect(x: place.minX - 1, y: place.minY - 2, width: last - place.minX + 2, height: place.height + 4).intersection(CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+            var box = [Int32](repeating: 0, count: 4)
+            guard !r.isNull, lt_bounds(p.baseAddress, across, Int32(r.minX), Int32(r.minY), Int32(r.maxX), Int32(r.maxY), base.bytes, &box) != 0 else { return nil }
+            let area = CGRect(x: Int(box[0]) - 1, y: Int(box[1]), width: Int(box[2] - box[0]) + 2, height: Int(box[3] - box[1]))
+            let next = stride(from: area.maxX, to: area.maxX + em * 4, by: 1).first { $0 >= CGFloat(frame.width) || !isFree($0) }
+            if let next { guard !isTime, next >= end - 3 else { return nil } }
+            return area
+        }
+    }
+
+    /// Where a time or "(edited)" is at the start or end of the line, in another colour or smaller
+    /// than the words, or well away from them.
+    private func ownParts(_ cells: [Cell]) -> [Range<Int>] {
+        guard hasCJK, cells.count > 3 else { return [] }
+        var parts: [Range<Int>] = [], rest = 0..<cells.count
+        func look(_ range: Range<Int>) -> (color: PixelColor, height: CGFloat) {
+            let x0 = cells[range.lowerBound].x0, x1 = cells[range.upperBound - 1].x1
+            var box = [Int32](repeating: 0, count: 4)
+            let found = frame.bgra.withUnsafeBufferPointer { lt_bounds($0.baseAddress, across, Int32(x0), Int32(rect.minY), Int32(x1), Int32(rect.maxY), base.bytes, &box) }
+            return (PixelColor(self.look(x0, x1).fg), found != 0 ? CGFloat(box[3] - box[1]) : rect.height)
+        }
+        func add(_ range: Range<Int>, isTime: Bool, isBare: Bool = false) -> Bool {
+            let others = range.lowerBound == rest.lowerBound ? range.upperBound..<rest.upperBound : rest.lowerBound..<range.lowerBound
+            guard !others.isEmpty, cells[others].contains(where: { ScreenReader.isCJK($0.character) && $0.character.isLetter }), !cells[range].contains(where: \.isPicture) else { return false }
+            if isTime {
+                let own = look(range), words = look(others)
+                let gap = range.lowerBound == rest.lowerBound ? blank(between: cells[range.upperBound - 1], cells[range.upperBound]) : blank(between: cells[range.lowerBound - 1], cells[range.lowerBound])
+                if isBare, gap < em * 0.7 || own.color.distance(to: words.color) < 60 { return false }
+                guard gap > em * 0.9 || gap > em * 0.15 && (own.color.distance(to: words.color) > 60 || own.height < em * 0.62) else { return false }
+            }
+            parts.append(range); rest = others
+            return true
+        }
+        for _ in 0..<2 {
+            let text = String(cells[rest].map(\.character)), first = rest.lowerBound
+            func at(_ r: Range<String.Index>) -> Range<Int> { first + text.distance(from: text.startIndex, to: r.lowerBound)..<first + text.distance(from: text.startIndex, to: r.upperBound) }
+            if let r = text.range(of: "[(（]?edited[)）]?$", options: [.regularExpression, .caseInsensitive]), add(at(r), isTime: false) { continue }
+            if let r = text.range(of: "[0-9]{1,2}[:：][0-9]{2}([AaPp][\\p{Latin}\\p{Cyrillic}]{0,2})?$", options: .regularExpression), add(at(r), isTime: true) { continue }
+            if let r = text.range(of: "^[0-9]{1,2}[:：][0-9]{2}([AaPp][Mm])?", options: .regularExpression), add(at(r), isTime: true) { continue }
+            // Its colon is small and pale, and easily overlooked.
+            if let r = text.range(of: "^[0-9]{3,4}(?![0-9.,])", options: .regularExpression), add(at(r), isTime: true, isBare: true) { continue }
+            break
+        }
+        return parts
     }
 
     // MARK: Runs of the same look
@@ -1216,7 +1305,7 @@ struct LineAnalyser {
             let wide = cells.indices.dropFirst().filter { blank(between: cells[$0 - 1], cells[$0]) > em * 0.9 }
             isProse = wide.count == 1 && blank(between: cells[wide[0] - 1], cells[wide[0]]) < em * 1.75 && wide[0] > 3 && cells.count - wide[0] > 3
         }
-        let columns = columns(cells)
+        let columns = columns(cells), owns = ownParts(cells)
         for (index, original) in cells.enumerated() {
             var cell = original
             if let column = columns[index] {
@@ -1242,6 +1331,12 @@ struct LineAnalyser {
                 cell.x0 = x
             }
             let isHash = cell.character == "#" || cell.character == "＃"
+            let own = owns.first { $0.contains(index) }
+            if let own, own.lowerBound < index, runs.last?.isOwn == true {
+                runs[runs.count - 1].text += String(cell.character); runs[runs.count - 1].x1 = max(runs[runs.count - 1].x1, cell.x1)
+                previous = cell
+                continue
+            }
             let isApart = previous.map { hasCJK && !isProse && !"、。，．！？）」』】…・:：".contains($0.character) && !"・･·…".contains($0.character) && blank(between: $0, cell) > em * (isCJK ? 0.95 : 1.4) || columns[index] != nil } ?? false
             let before = previous
             previous = cell
@@ -1250,7 +1345,7 @@ struct LineAnalyser {
                 cell.background.distance(to: base) > 20 && b.background.distance(to: base) > 20
                     && stride(from: ((b.x0 + b.x1) / 2).rounded(), to: (cell.x0 + cell.x1) / 2, by: 1).contains { isBlank($0) && isPage(above: $0) }
             } ?? false
-            if let last = runs.last, let style = last.style, !(isHash && last.text.count > 1), !isApart, !isNextTag {
+            if let last = runs.last, let style = last.style, own == nil, !last.isOwn, !(isHash && last.text.count > 1), !isApart, !isNextTag {
                 let sameBack = style.background.distance(to: cell.background) <= 20
                 let sameInk = cell.isFaint || last.text.count == 1 && !last.text.contains(where: \.isLetter)
                     || style.color.distance(to: cell.color) < 110
@@ -1267,7 +1362,7 @@ struct LineAnalyser {
                 }
             }
             let style = TextStyle(color: cell.color, background: cell.background, sample: ("", .zero))
-            runs.append(Run(text: String(cell.character), x0: cell.x0, x1: max(cell.x1, cell.x0 + 2), style: style, startsAnew: isHash || isApart || isNextTag, isApart: isApart))
+            runs.append(Run(text: String(cell.character), x0: cell.x0, x1: max(cell.x1, cell.x0 + 2), style: style, startsAnew: isHash || isApart || isNextTag || own != nil || runs.last?.isOwn == true, isApart: isApart, isOwn: own != nil))
         }
         runs += pictures[next...]
         // A date or price that goes on in a picture was only half read, so all of it stays.
@@ -1532,7 +1627,7 @@ struct LineAnalyser {
         for run in runs {
             if run.style == nil {
                 close()
-                pieces.append(TextPiece(content: .picture(run.picture), gap: run.gap))
+                pieces.append(TextPiece(content: .picture(run.picture), gap: run.gap, isTail: run.isTail))
             } else {
                 if run.startsAnew { close() }
                 sentence.append(run)

@@ -6,12 +6,17 @@ import CoreText
 enum FontMatcher {
     enum Family: Hashable { case system, serif, named(String) }
 
+    /// The system font comes in narrower letters as well: a little, and clearly.
+    enum Width { case normal, close, narrow }
+
     struct Match: Hashable {
         var family: Family
         var weight: NSFont.Weight
         var size: CGFloat
         /// Where the original letters start and stand, inside the ink map.
         var left: CGFloat, baseline: CGFloat
+        /// How much it looks like the original.
+        var score = 0.0
     }
 
     /// Weights apps really use. The system font has them all, also for Chinese, Japanese and Korean.
@@ -36,6 +41,7 @@ enum FontMatcher {
         let isPure = native * 10 > text.count * 7 && (h > 32 || native > 12)
         let families: [Family] = isCJK ? (isPure ? [.system, .serif] : [.system]) : ScreenReader.isCJKLanguage(language) && h <= 32 ? [.system] : [.system, .serif] + latinFamilies.map { .named($0) }
 
+        // The smallest letters are mostly blur, so there a serif has to be much more likely.
         var best = Match(family: .system, weight: .regular, size: CGFloat(h) * 0.75, left: target.minX, baseline: target.maxY)
         var bestScore = -1.0
         for family in families {
@@ -43,7 +49,7 @@ enum FontMatcher {
             for candidate in originals(family, text, language) where candidate.weight == .regular || candidate.weight == .bold {
                 guard let try1 = drawn(text, candidate.font, tw, th) else { continue }
                 var a = 0.0, b = 0.0
-                let score = lt_likeness(try1.pixels, goal, Int32(tw * th), &a, &b) + (family == .system ? (isCJK ? 0.08 : 0.07) : 0)
+                let score = lt_likeness(try1.pixels, goal, Int32(tw * th), &a, &b) + (family == .system ? (isCJK ? (h < 24 ? 0.16 : 0.08) : 0.07) : 0)
                 guard score > bestScore else { continue }
                 bestScore = score
                 best.family = family
@@ -63,6 +69,7 @@ enum FontMatcher {
             let off = abs(log(max(1, b) / max(1, a)) + (isSmall ? 0.06 : 0)) + (candidate.weight == .regular ? 0 : 0.02)
             if off < closest { closest = off; best.weight = candidate.weight }
         }
+        best.score = bestScore
         // Apps use whole pixel sizes; rounding removes measuring noise.
         best.size = best.size.rounded()
         return best
@@ -158,10 +165,10 @@ enum FontMatcher {
     }
 
     /// Same weight and style in the translated script.
-    static func font(for match: Match, text: String, size: CGFloat, isNarrow: Bool = false) -> NSFont {
+    static func font(for match: Match, text: String, size: CGFloat, width: Width = .normal) -> NSFont {
         // The system font has narrow letters of its own: easier to read than tiny ones.
-        if isNarrow, match.family == .system, !text.unicodeScalars.contains(where: { $0.value >= 0x590 && $0.value < 0x2000 || $0.value >= 0x2E80 }) {
-            return .systemFont(ofSize: size, weight: match.weight, width: .condensed)
+        if width != .normal, match.family == .system, !text.unicodeScalars.contains(where: { $0.value >= 0x590 && $0.value < 0x2000 || $0.value >= 0x2E80 }) {
+            return .systemFont(ofSize: size, weight: match.weight, width: width == .narrow ? .condensed : NSFont.Width(rawValue: NSFont.Width.condensed.rawValue / 2))
         }
         let base = font(match.family, match.weight, size, forCJK: text.contains { ScreenReader.isCJK($0) }) ?? .systemFont(ofSize: size, weight: match.weight)
         guard text.unicodeScalars.contains(where: { (0x900...0x97F).contains($0.value) }) else { return base }

@@ -23,6 +23,12 @@ void lt_row_hashes(const uint8_t *luma, int w, int h, uint64_t *out);
 
 /* How each of the 16 vertical strips moved from frame a to b.
    out: LT_STRIPS*LT_PER_STRIP entries; votes == 0 means unused. */
+/* Every y where the patch's fullest row of letters is found in a frame, whatever happened to the rest. */
+int lt_find_row(const uint8_t *patch, int pw, int ph, uint8_t bg, uint8_t fg,
+                const uint8_t *luma, int w, int h, int x, int32_t *out, int maxOut);
+/* Whether rows r0..<r1 and columns c0..<c1 of a patch are the very same letters there: not one digit may differ. */
+int lt_same(const uint8_t *patch, int pw, uint8_t bg, uint8_t fg, int r0, int r1, int c0, int c1, int cell,
+            const uint8_t *luma, int w, int h, int x, int y);
 void lt_strip_shifts(const uint64_t *a, const uint64_t *b, int h, LTShift *out);
 
 /* Shifts for the columns under one patch, most-voted first. */
