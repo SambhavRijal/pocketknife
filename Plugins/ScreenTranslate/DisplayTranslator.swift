@@ -67,7 +67,7 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
     private var quiet: [CGRect] = []
     private var windows: [WindowMap.Window] = []
     /// Where every window was lately, newest first, and when it last moved.
-    private var trail: [CGWindowID: [CGPoint]] = [:], movedAt: [CGWindowID: Date] = [:]
+    private var trail: [CGWindowID: [CGPoint]] = [:], movedAt: [CGWindowID: Date] = [:], settling = 0
     /// Rows without a translation that were already looked at twice.
     private var lookedTwice: Set<UInt64> = []
     private var isPresenting = false, needsPresent = false, isCancelled = false
@@ -145,14 +145,21 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
         }
         if trail.count > 60 { let now = Set(windows.map(\.id)); trail = trail.filter { now.contains($0.key) } }
         var isMoved = false
-        for (id, lost) in Dictionary(grouping: patches.filter { $0.visibleRows == nil && $0.image != nil && $0.home != nil }, by: { $0.home!.window }) {
+        // A thin slice of one can look right in the wrong place while its window moves, so those count too.
+        func isLost(_ p: TextPatch) -> Bool {
+            guard p.image != nil, let home = p.home else { return false }
+            return p.visibleRows.map { $0.count < p.height && !isStill(home.window) } ?? true
+        }
+        for (id, some) in Dictionary(grouping: patches.filter(isLost), by: { $0.home!.window }) {
+            // Those lost just now first: older ones may be left from the page before.
+            let lost = some.filter { $0.visibleRows == nil }.sorted { $0.missedFrames < $1.missedFrames } + some.filter { $0.visibleRows != nil }
             guard let places = trail[id], places.count > 1 else { continue }
             func offset(_ p: TextPatch, _ to: CGPoint) -> (Int, Int) { (Int((to.x + p.home!.x).rounded()) - p.x, Int((to.y + p.home!.y).rounded()) - p.y) }
             // One that is found tells where all of them are.
             guard let place = places.first(where: { place in
-                lost.prefix(4).contains { p in let (dx, dy) = offset(p, place); return (dx, dy) != (0, 0) && p.move(dx: dx, dy: dy, in: frame) }
+                lost.prefix(8).contains { p in let (dx, dy) = offset(p, place); return (dx, dy) != (0, 0) && p.move(dx: dx, dy: dy, in: frame) }
             }) else { continue }
-            for p in lost where p.visibleRows == nil { let (dx, dy) = offset(p, place); _ = p.move(dx: dx, dy: dy, in: frame) }
+            for p in lost where p.visibleRows.map({ $0.count < p.height }) ?? true { let (dx, dy) = offset(p, place); _ = p.move(dx: dx, dy: dy, in: frame) }
             for p in lost where p.visibleRows != nil { seen.formUnion(frame.rowHashes(x: p.x, y: p.y, width: p.width, height: p.height)) }
             isMoved = true
         }
@@ -169,7 +176,18 @@ final class DisplayTranslator: NSObject, SCStreamOutput, SCStreamDelegate, @unch
 
     private func note(_ now: [WindowMap.Window]) {
         for window in now where windows.first(where: { $0.id == window.id }).map({ $0.rect.origin != window.rect.origin }) ?? false { movedAt[window.id] = Date() }
+        let hasMoved = windows.count != now.count || zip(windows, now).contains { $0 != $1 }
         windows = now
+        // Nothing may change on screen anymore once a window has arrived: look at where everything is then.
+        guard hasMoved else { return }
+        settling += 1
+        let turn = settling
+        queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, !self.isCancelled, turn == self.settling, let last = self.last else { return }
+            if self.track(in: last) { self.show() }
+            for p in self.patches where p.visibleRows == nil && p.y >= 0 && p.y + p.height <= last.height { self.seen.subtract(p.rowHashes) }
+            self.read()
+        }
     }
 
     private func isStill(_ id: CGWindowID) -> Bool { (movedAt[id] ?? .distantPast).timeIntervalSinceNow < -0.4 }
